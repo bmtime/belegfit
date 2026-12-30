@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+
+# Your personal data stays out of git
+data/cv.md
+evals/golden.jsonl
+evals/results/

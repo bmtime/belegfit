@@ -1,0 +1,127 @@
+# Fit check
+
+A personal job-fit agent. Paste a job ad, and it tells you whether to **apply, stretch or skip**, with a line from your CV behind every match. It then drafts CV bullets and a cover letter from that evidence only, and a second pass checks the draft for claims your CV doesn't support.
+
+It's built to answer one question honestly: *should I spend an hour on this application?*
+
+## What makes it different
+
+- **Every match is checked in code.** The model must quote your CV word for word. If the quote isn't there, the match is downgraded to "missing", whatever the model said. See `src/lib/grounding.ts`.
+- **It measures itself against you.** You record your own verdict on each job. The Evals tab and `npm run eval` report how often the agent agrees, how much made-up evidence was caught, and time per check.
+- **A dumb baseline to beat.** A simple counting rule runs next to the model. If the model can't beat it, the prompts need work.
+- **Swap models freely.** Gemini in the cloud, or Ollama on your own Mac, chosen by one setting.
+
+## How it works
+
+```
+job ad ──► 1 extract ──► 2 match ──► grounding check ──► 3 verdict      (fit report)
+              │              │        (code, no AI)          │
+          requirements   CV quotes                     apply / stretch / skip
+              as JSON    + line numbers                + don't-claim list
+
+fit report ──► 4 draft ──► 5 fact check                                 (application)
+               bullets      second model call
+               + letter     lists unsupported claims
+```
+
+Each model call asks for JSON, validates it with a zod schema and retries once with the error if it's wrong (`src/lib/llm.ts`). Every step is timed and saved with the result.
+
+| Folder | What's in it |
+|---|---|
+| `src/lib/` | Pipeline, prompts, schemas, grounding check, model providers |
+| `src/app/api/` | `check` and `draft` endpoints (server side, keys never reach the browser) |
+| `src/components/` | The screens |
+| `supabase/schema.sql` | Tables and row-level security |
+| `evals/` | Eval runner and a 3-ad example set |
+| `tests/` | Unit tests for grounding and the full pipeline, using a mock model |
+
+## Set it up (about 30 minutes)
+
+### 1. Supabase
+
+1. Create a project at [supabase.com](https://supabase.com). Pick the Zürich or Frankfurt region if offered.
+2. **SQL Editor → New query**, paste all of `supabase/schema.sql`, click **Run**.
+3. **Project settings → API**: copy the **Project URL** and the **publishable key** (or the anon key on older projects).
+4. **Authentication → Sign In / Providers → Email**: keep it on. After you've signed in once yourself, turn off **Allow new users to sign up**.
+
+### 2. Gemini key
+
+1. Go to [Google AI Studio](https://aistudio.google.com), **Get API key**, create one.
+2. Note the exact id of the Flash model you want to use from the model list (for example `gemini-3.8-flash`). Model names change often.
+
+> The free tier may let Google use your inputs to improve its products, and your CV is part of every call. Read the current terms. Turning on billing changes that, and costs very little for one person. Running Ollama locally avoids it entirely.
+
+### 3. Run it on your Mac first
+
+```bash
+git clone https://github.com/toppu/job-fit.git
+cd job-fit
+npm install
+cp .env.example .env.local   # then fill in the values
+npm run dev                  # open http://localhost:3000
+```
+
+In Supabase, **Authentication → URL Configuration**, add `http://localhost:3000` to **Redirect URLs**, so the sign-in link brings you back.
+
+To use your local model instead, set in `.env.local`:
+
+```
+LLM_PROVIDER=ollama
+OLLAMA_MODEL=qwen3:14b      # any model you've pulled; bigger follows the JSON rules better
+```
+
+### 4. Deploy to Vercel
+
+1. [vercel.com/new](https://vercel.com/new) → import `toppu/job-fit`.
+2. Add the environment variables from `.env.example` (not the Ollama ones: Vercel can't reach your Mac).
+3. Deploy. Then in Supabase **URL Configuration**, set **Site URL** to your Vercel address and add it to **Redirect URLs**.
+
+The free Vercel plan limits how long a request may run. A check makes three model calls, usually 10 to 30 seconds, and each route asks for up to 60.
+
+## Use it
+
+1. **My CV**: paste your CV as plain text, one point per line. Save.
+2. **Check a job**: paste the ad text and click **Check fit**.
+3. Read the report. Then, on the left, **save your own verdict** with one line of reasoning. Try to decide before reading the agent's.
+4. If you apply: **Draft application**, choose the letter language, read the fact check, copy.
+5. Set the status as the job moves on.
+6. After about 20 judged jobs, open **Evals**.
+
+## Evals
+
+The Evals tab shows agreement for jobs as they were checked. To compare models or prompt versions on the *same* ads:
+
+1. Evals tab → **Export test set**. Save it as `evals/golden.jsonl`. It's in `.gitignore`, so it stays out of the repo.
+2. Save your CV as `data/cv.md` (also ignored).
+3. Run:
+
+```bash
+npm run eval -- --provider gemini           # waits 13 s between ads for free-tier limits
+npm run eval -- --provider ollama
+npm run eval -- --provider mock             # keyword baseline, no AI
+```
+
+Results go to `evals/results/`. When you change a prompt, bump `PROMPT_VERSION` in `src/lib/prompts.ts` so runs stay comparable.
+
+## Develop
+
+```bash
+npm test            # unit tests, no keys needed
+npm run typecheck
+npm run eval -- --provider mock --golden evals/golden.example.jsonl --cv data/cv.example.md
+```
+
+CI runs all three on every push.
+
+## Privacy
+
+- Your CV and jobs live in your Supabase project, behind row-level security, and only `ALLOWED_EMAIL` can use the API.
+- Job ads and your CV are sent to whichever model provider you choose.
+- `data/cv.md`, `evals/golden.jsonl` and `evals/results/` are ignored by git. The repo only holds a made-up example CV.
+
+## Ideas for later
+
+- Read a job link directly (many job sites block this, so paste is the default).
+- Save every run instead of replacing it, so the app itself can compare models.
+- Swiss-specific checks: work permit, canton, workload percentage.
+- Contribute the grounding check upstream to [career-ops](https://github.com/santifer/career-ops).

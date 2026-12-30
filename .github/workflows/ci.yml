@@ -1,0 +1,19 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Smoke test of the eval runner with the keyword mock (no keys, no personal data)
+      - run: npm run eval -- --provider mock --golden evals/golden.example.jsonl --cv data/cv.example.md

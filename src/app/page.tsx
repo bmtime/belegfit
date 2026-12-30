@@ -1,0 +1,113 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase-client";
+import type { Job } from "@/lib/types";
+import { loadJobs } from "@/components/api";
+import { CheckView } from "@/components/CheckView";
+import { CvView } from "@/components/CvView";
+import { EvalsView } from "@/components/EvalsView";
+import { JobsView } from "@/components/JobsView";
+import { JobView } from "@/components/JobView";
+import { Login } from "@/components/Login";
+
+type View = "check" | "jobs" | "evals" | "cv" | "job";
+const TABS: [View, string][] = [
+  ["check", "Check a job"],
+  ["jobs", "Jobs"],
+  ["evals", "Evals"],
+  ["cv", "My CV"],
+];
+
+export default function Home() {
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [view, setView] = useState<View>("check");
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let sb;
+    try {
+      sb = supabase();
+    } catch (e) {
+      setError((e as Error).message);
+      setSession(null);
+      return;
+    }
+    sb.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      setJobs(await loadJobs());
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (session) refresh();
+  }, [session, refresh]);
+
+  const open = (id: string) => {
+    setOpenId(id);
+    setView("job");
+    window.scrollTo(0, 0);
+  };
+  const upsertJob = (j: Job) => setJobs((js) => (js.some((x) => x.id === j.id) ? js.map((x) => (x.id === j.id ? j : x)) : [j, ...js]));
+
+  if (session === undefined) return <div className="center muted">Loading…</div>;
+  if (error && !session) return <div className="center"><div className="error">{error}</div></div>;
+  if (!session) return <Login />;
+
+  const job = jobs.find((j) => j.id === openId);
+
+  return (
+    <>
+      <header className="top">
+        <div className="brand">Fit check</div>
+        <nav className="tabs" aria-label="Sections">
+          {TABS.map(([v, label]) => (
+            <button key={v} className="tab" aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
+              {label}
+            </button>
+          ))}
+          <button className="tab" onClick={() => supabase().auth.signOut()}>
+            Sign out
+          </button>
+        </nav>
+      </header>
+      <main className="wrap">
+        {error && <div className="error">{error}</div>}
+        {view === "check" && (
+          <CheckView
+            onDone={(j) => {
+              upsertJob(j);
+              open(j.id);
+            }}
+          />
+        )}
+        {view === "jobs" && <JobsView jobs={jobs} onOpen={open} />}
+        {view === "evals" && <EvalsView jobs={jobs} onOpen={open} />}
+        {view === "cv" && <CvView onSaved={() => undefined} />}
+        {view === "job" &&
+          (job ? (
+            <JobView
+              key={job.id}
+              job={job}
+              onChange={upsertJob}
+              onDeleted={() => {
+                setJobs((js) => js.filter((x) => x.id !== job.id));
+                setView("jobs");
+              }}
+            />
+          ) : (
+            <div className="card muted">Job not found.</div>
+          ))}
+      </main>
+    </>
+  );
+}

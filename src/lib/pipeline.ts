@@ -1,0 +1,128 @@
+import { askJson, type Llm } from "./llm";
+import { badLineRefs, countMatches, cvForPrompt, groundMatches, numberCv, ruleVerdict } from "./grounding";
+import { draftPrompt, extractPrompt, factCheckPrompt, matchPrompt, PROMPT_VERSION, verdictPrompt } from "./prompts";
+import {
+  Draft,
+  Extract,
+  FactCheck,
+  Matches,
+  Verdict,
+  type CheckResult,
+  type DraftResult,
+  type GroundedMatch,
+  type TraceStep,
+} from "./schemas";
+
+const MAX_AD = 20_000;
+const MAX_CV = 20_000;
+
+/** Job ad + CV → requirements, grounded evidence, verdict. Three model calls. */
+export async function runCheck(llm: Llm, cvText: string, ad: string): Promise<CheckResult> {
+  if (!cvText.trim()) throw new Error("Add your CV first.");
+  if (!ad.trim()) throw new Error("Paste a job ad first.");
+  const cv = numberCv(cvText.slice(0, MAX_CV));
+  const trace: TraceStep[] = [];
+
+  const ex = await askJson(
+    llm,
+    { task: "extract", system: extractPrompt.system, user: extractPrompt.user(ad.slice(0, MAX_AD)) },
+    Extract,
+  );
+  trace.push({ step: "extract", ms: ex.ms, model: ex.model, retried: ex.retried });
+  const requirements = ex.data.requirements.map((r, i) => ({ ...r, id: r.id || `r${i + 1}` }));
+
+  const ma = await askJson(
+    llm,
+    {
+      task: "match",
+      system: matchPrompt.system,
+      user: matchPrompt.user(
+        JSON.stringify(requirements.map(({ id, text, type, level }) => ({ id, text, type, level }))),
+        cvForPrompt(cv),
+      ),
+    },
+    Matches,
+  );
+  trace.push({ step: "match", ms: ma.ms, model: ma.model, retried: ma.retried });
+
+  const t0 = Date.now();
+  const matches = groundMatches(requirements, ma.data.matches, cv);
+  const rule = ruleVerdict(requirements, matches);
+  trace.push({ step: "grounding check", ms: Date.now() - t0, model: "code", retried: false });
+
+  const ve = await askJson(
+    llm,
+    {
+      task: "verdict",
+      system: verdictPrompt.system,
+      user: verdictPrompt.user(JSON.stringify({ job: jobSummary(ex.data), evidence: evidenceList(requirements, matches), rule_verdict: rule })),
+    },
+    Verdict,
+  );
+  trace.push({ step: "verdict", ms: ve.ms, model: ve.model, retried: ve.retried });
+
+  return {
+    extract: { ...ex.data, requirements },
+    matches,
+    verdict: ve.data,
+    rule_verdict: rule,
+    counts: countMatches(matches),
+    trace,
+    prompt_version: PROMPT_VERSION,
+  };
+}
+
+/** Grounded evidence → CV bullets and a letter, then a second model checks the draft against the CV. */
+export async function runDraft(llm: Llm, cvText: string, check: CheckResult, language: string): Promise<DraftResult> {
+  const cv = numberCv(cvText.slice(0, MAX_CV));
+  const trace: TraceStep[] = [];
+  const payload = JSON.stringify({
+    job: jobSummary(check.extract),
+    evidence: evidenceList(check.extract.requirements, check.matches),
+    gaps: check.verdict.gaps,
+    dont_claim: check.verdict.dont_claim,
+    cv: cvForPrompt(cv),
+  });
+
+  const dr = await askJson(llm, { task: "draft", system: draftPrompt.system, user: draftPrompt.user(payload, language) }, Draft);
+  trace.push({ step: "draft", ms: dr.ms, model: dr.model, retried: dr.retried });
+
+  const draftText = [...dr.data.bullets.map((b) => `- ${b.text}`), "", dr.data.letter].join("\n");
+  const fc = await askJson(
+    llm,
+    { task: "factcheck", system: factCheckPrompt.system, user: factCheckPrompt.user(cvForPrompt(cv), draftText) },
+    FactCheck,
+  );
+  trace.push({ step: "fact check", ms: fc.ms, model: fc.model, retried: fc.retried });
+
+  return {
+    language,
+    draft: dr.data,
+    factcheck: fc.data,
+    bad_line_refs: badLineRefs(
+      cv.map((l) => l.n),
+      dr.data.bullets.map((b) => b.cv_lines),
+    ),
+    trace,
+    prompt_version: PROMPT_VERSION,
+  };
+}
+
+function jobSummary(e: Extract) {
+  return { title: e.title, company: e.company, location: e.location, seniority: e.seniority };
+}
+
+function evidenceList(requirements: Extract["requirements"], matches: GroundedMatch[]) {
+  const byId = new Map(matches.map((m) => [m.req_id, m]));
+  return requirements.map((r) => {
+    const m = byId.get(r.id);
+    return {
+      requirement: r.text,
+      type: r.type,
+      level: r.level ?? null,
+      status: m?.status ?? "missing",
+      cv_lines: m?.cv_lines ?? [],
+      quote: m?.quote ?? "",
+    };
+  });
+}

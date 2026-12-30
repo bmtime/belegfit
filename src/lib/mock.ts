@@ -1,0 +1,115 @@
+import type { LlmCall } from "./llm";
+
+/**
+ * A fake model with no AI in it. It lets you click through the app and run
+ * the tests and evals without keys. Its answers are deliberately naive, which
+ * also makes it a useful baseline: a real model should beat it.
+ */
+export function mockRespond(call: LlmCall): string {
+  switch (call.task) {
+    case "extract":
+      return JSON.stringify(mockExtract(between(call.user, "job_ad")));
+    case "match":
+      return JSON.stringify(mockMatch(between(call.user, "requirements"), between(call.user, "cv")));
+    case "verdict":
+      return JSON.stringify(mockVerdict(between(call.user, "evidence")));
+    case "draft":
+      return JSON.stringify(mockDraft(between(call.user, "evidence")));
+    case "factcheck":
+      return JSON.stringify({ unsupported: [] });
+    default:
+      return "{}";
+  }
+}
+
+function between(s: string, tag: string): string {
+  const m = s.match(new RegExp(`<${tag}>\\n?([\\s\\S]*?)\\n?</${tag}>`));
+  return m ? m[1] : "";
+}
+
+const STOP = new Set(
+  "and or the a an of to in for with on at by as is are be you your we our will from this that have has experience years year strong good knowledge ability".split(
+    " ",
+  ),
+);
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .split(" ")
+    .filter((w) => w.length > 2 && !STOP.has(w));
+
+function mockExtract(ad: string) {
+  const lines = ad
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^[-•*]/.test(l))
+    .map((l) => l.replace(/^[-•*]\s*/, ""));
+  const first = ad.split(/\r?\n/).find((l) => l.trim()) ?? "";
+  return {
+    title: first.trim().slice(0, 80),
+    company: "",
+    location: "",
+    ad_language: "unknown",
+    seniority: "",
+    requirements: (lines.length ? lines : [first]).slice(0, 12).map((text, i) => ({
+      id: `r${i + 1}`,
+      text,
+      type: /plus|nice|advantage|optional|von vorteil|un atout/i.test(text) ? "nice" : "must",
+      category: /german|french|english|italian|deutsch|français|\b[abc][12]\b/i.test(text) ? "language" : "skill",
+      level: (text.match(/\b([ABC][12])\b/) ?? [null, null])[1],
+    })),
+  };
+}
+
+function mockMatch(reqJson: string, cv: string) {
+  const reqs = JSON.parse(reqJson || "[]") as { id: string; text: string }[];
+  const lines = cv
+    .split("\n")
+    .map((l) => l.match(/^\[(\d+)\]\s?(.*)$/))
+    .filter((m): m is RegExpMatchArray => !!m)
+    .map((m) => ({ n: Number(m[1]), text: m[2] }));
+  return {
+    matches: reqs.map((r) => {
+      const rw = new Set(words(r.text));
+      let best = { n: 0, text: "", score: 0 };
+      for (const l of lines) {
+        const score = words(l.text).filter((w) => rw.has(w)).length;
+        if (score > best.score) best = { ...l, score };
+      }
+      if (best.score === 0) return { req_id: r.id, status: "missing", cv_lines: [], quote: "", note: "No shared keywords." };
+      return {
+        req_id: r.id,
+        status: best.score >= 2 ? "matched" : "partial",
+        cv_lines: [best.n],
+        quote: best.text.split(/\s+/).slice(0, 12).join(" "),
+        note: `${best.score} shared keyword(s).`,
+      };
+    }),
+  };
+}
+
+function mockVerdict(evidence: string) {
+  const e = JSON.parse(evidence || "{}") as { rule_verdict?: string };
+  const v = e.rule_verdict === "apply" || e.rule_verdict === "skip" ? e.rule_verdict : "stretch";
+  return {
+    verdict: v,
+    confidence: 0.5,
+    summary: "Mock verdict based on keyword overlap only. Connect a real model for a proper judgement.",
+    strengths: [],
+    gaps: [],
+    dont_claim: [],
+    questions_to_ask: [],
+  };
+}
+
+function mockDraft(evidence: string) {
+  const e = JSON.parse(evidence || "{}") as {
+    evidence?: { requirement: string; status: string; cv_lines: number[]; quote: string }[];
+  };
+  const hits = (e.evidence ?? []).filter((x) => x.status !== "missing").slice(0, 4);
+  return {
+    bullets: hits.map((h) => ({ text: h.quote, cv_lines: h.cv_lines, targets: h.requirement })),
+    letter: "Mock letter. Connect a real model to generate one.",
+  };
+}
