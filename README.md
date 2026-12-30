@@ -56,7 +56,7 @@ Each model call asks for JSON, validates it with a zod schema and retries once w
 ### 3. Run it on your Mac first
 
 ```bash
-git clone https://github.com/toppu/belegfit.git
+git clone https://github.com/bmtime/belegfit.git
 cd belegfit
 npm install
 cp .env.example .env.local   # then fill in the values
@@ -74,7 +74,7 @@ OLLAMA_MODEL=qwen3:14b      # any model you've pulled; bigger follows the JSON r
 
 ### 4. Deploy to Vercel
 
-1. [vercel.com/new](https://vercel.com/new) → import `toppu/belegfit`.
+1. [vercel.com/new](https://vercel.com/new) → import `bmtime/belegfit`.
 2. Add the environment variables from `.env.example` (not the Ollama ones: Vercel can't reach your Mac).
 3. Deploy. Then in Supabase **URL Configuration**, set **Site URL** to your Vercel address and add it to **Redirect URLs**.
 
