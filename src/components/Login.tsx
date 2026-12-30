@@ -24,7 +24,7 @@ export function Login() {
   return (
     <div className="center">
       <form className="card" style={{ width: "100%", maxWidth: 420 }} onSubmit={submit}>
-        <div className="brand">Fit check</div>
+        <div className="brand">Belegfit</div>
         <p style={{ margin: 0 }}>Sign in with your email. You get a link, no password.</p>
         {sent ? (
           <p style={{ margin: 0 }}>Check your inbox for the sign-in link. You can close this tab.</p>

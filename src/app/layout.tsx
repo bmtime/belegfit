@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Fit check",
+  title: "Belegfit",
   description: "Checks a job ad against your CV, with evidence for every claim.",
   robots: { index: false, follow: false },
 };

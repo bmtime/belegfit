@@ -1,8 +1,10 @@
-# Fit check
+# Belegfit
 
 A personal job-fit agent. Paste a job ad, and it tells you whether to **apply, stretch or skip**, with a line from your CV behind every match. It then drafts CV bullets and a cover letter from that evidence only, and a second pass checks the draft for claims your CV doesn't support.
 
 It's built to answer one question honestly: *should I spend an hour on this application?*
+
+The name comes from *Beleg*, German for proof or receipt: a fit you can back up.
 
 ## What makes it different
 
@@ -54,8 +56,8 @@ Each model call asks for JSON, validates it with a zod schema and retries once w
 ### 3. Run it on your Mac first
 
 ```bash
-git clone https://github.com/toppu/job-fit.git
-cd job-fit
+git clone https://github.com/toppu/belegfit.git
+cd belegfit
 npm install
 cp .env.example .env.local   # then fill in the values
 npm run dev                  # open http://localhost:3000
@@ -72,7 +74,7 @@ OLLAMA_MODEL=qwen3:14b      # any model you've pulled; bigger follows the JSON r
 
 ### 4. Deploy to Vercel
 
-1. [vercel.com/new](https://vercel.com/new) → import `toppu/job-fit`.
+1. [vercel.com/new](https://vercel.com/new) → import `toppu/belegfit`.
 2. Add the environment variables from `.env.example` (not the Ollama ones: Vercel can't reach your Mac).
 3. Deploy. Then in Supabase **URL Configuration**, set **Site URL** to your Vercel address and add it to **Redirect URLs**.
 

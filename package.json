@@ -1,5 +1,5 @@
 {
-  "name": "job-fit",
+  "name": "belegfit",
   "version": "0.1.0",
   "private": true,
   "description": "Personal job-fit agent: checks a job ad against your CV, with evidence, drafts and evals.",

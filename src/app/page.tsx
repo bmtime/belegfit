@@ -68,7 +68,7 @@ export default function Home() {
   return (
     <>
       <header className="top">
-        <div className="brand">Fit check</div>
+        <div className="brand">Belegfit</div>
         <nav className="tabs" aria-label="Sections">
           {TABS.map(([v, label]) => (
             <button key={v} className="tab" aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
