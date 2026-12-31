@@ -17,6 +17,8 @@ export function mockRespond(call: LlmCall): string {
       return JSON.stringify(mockDraft(between(call.user, "evidence")));
     case "interview":
       return JSON.stringify(mockInterview(between(call.user, "evidence")));
+    case "tidy-cv":
+      return JSON.stringify({ lines: between(call.user, "cv").split(/\n+/).map((l) => l.replace(/^[-•*]\s*/, "")) });
     case "factcheck":
       return JSON.stringify({ unsupported: [] });
     default:

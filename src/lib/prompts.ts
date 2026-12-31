@@ -86,3 +86,15 @@ Rules:
 - Write in English, plainly. No filler.`,
   user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
 };
+
+export const tidyCvPrompt = {
+  system: `You reorganise the text of a CV that was extracted from a PDF or Word file. ${DATA_RULE}
+The text may have columns mixed together, lines broken in the middle of sentences, and bullets as stray symbols.
+Return JSON only: {"lines": string[]}
+Rules:
+- One line per heading, job title, date range, bullet point or fact.
+- Copy the words EXACTLY as they are, in the original language. Never reword, translate, shorten, summarise, correct or add anything. Code will reject any line that is not in the original.
+- You may only: join pieces of one sentence that were split across lines, put lines back in reading order, drop bullet symbols, and leave out page numbers and repeated headers or footers.
+- Keep every fact. Leave out nothing else.`,
+  user: (text: string) => `<cv>\n${text}\n</cv>`,
+};

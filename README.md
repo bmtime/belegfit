@@ -100,7 +100,7 @@ When a new file appears in `supabase/migrations/`, run it once in the SQL Editor
 
 ## Use it
 
-1. **My CV**: paste your CV as plain text, one point per line. Save.
+1. **My CV**: upload your CV as PDF or Word, or paste it. If a PDF comes out jumbled, click **Tidy with AI**: it puts one point per line, and code drops any line whose wording doesn't match your original. Check it and save.
 2. **Check a job**: paste the ad text and click **Check fit**.
 3. Read the report. Then, on the left, **save your own verdict** with one line of reasoning. Try to decide before reading the agent's.
 4. If you apply: **Draft application**, choose the letter language, read the fact check, copy.
