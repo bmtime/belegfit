@@ -4,7 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase-client";
 import type { Job, Run } from "@/lib/types";
 import { loadJobs, loadRuns } from "@/components/api";
-import { CheckView } from "@/components/CheckView";
+import { CheckView, type Incoming } from "@/components/CheckView";
 import { CvView } from "@/components/CvView";
 import { EvalsView } from "@/components/EvalsView";
 import { JobsView } from "@/components/JobsView";
@@ -27,6 +27,30 @@ export default function Home() {
   const [migrated, setMigrated] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [incoming, setIncoming] = useState<Incoming | null>(null);
+
+  // Ads arriving from the phone's share menu (?url=&text=) or the bookmark button (postMessage).
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("url") || q.get("text")) {
+      setIncoming({ url: q.get("url") ?? undefined, text: [q.get("title"), q.get("text")].filter(Boolean).join("\n"), from: "share" });
+      setView("check");
+      history.replaceState(null, "", window.location.pathname);
+    }
+    const onMessage = (e: MessageEvent) => {
+      const d = e.data as { type?: string; text?: unknown; url?: unknown } | null;
+      if (!d || d.type !== "belegfit-ad" || typeof d.text !== "string") return;
+      (e.source as Window | null)?.postMessage("belegfit-ack", e.origin);
+      setIncoming({
+        text: d.text.slice(0, 40_000),
+        url: typeof d.url === "string" && /^https?:\/\//.test(d.url) ? d.url : undefined,
+        from: "bookmark",
+      });
+      setView("check");
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   useEffect(() => {
     let sb;
@@ -100,6 +124,7 @@ export default function Home() {
         {error && <div className="error">{error}</div>}
         {view === "check" && (
           <CheckView
+            incoming={incoming}
             onDone={(j) => {
               upsertJob(j);
               open(j.id);

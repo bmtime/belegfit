@@ -115,7 +115,14 @@ Belegfit installs like an app. Open your Vercel address, then:
 - **iPhone (Safari):** Share → **Add to Home Screen**.
 - **Android (Chrome):** menu → **Install app**.
 
-A React Native app may follow later, mainly for sharing a job ad straight from another app.
+### Faster ways to add an ad
+
+- **Paste from clipboard**: copy an ad's text or link anywhere, then one tap in Belegfit.
+- **Read ad from a link**: Belegfit fetches the page and pulls out the ad. It uses the page's structured job data when there is some (most career sites have it), otherwise the page text. LinkedIn and some job boards block this; paste the text there.
+- **Bookmark button (computer)**: on the Check tab, open *Faster ways to add an ad* and drag **+ Belegfit** to your bookmarks bar. Click it on any job page. Select part of the page first to send only that part.
+- **Share menu (Android)**: install Belegfit from Chrome, then share any job link to it.
+
+iPhones don't let web apps appear in the share menu. That is the one thing a native app would add.
 
 ## Evals
 

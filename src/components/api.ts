@@ -5,6 +5,10 @@ import type { Job, Run } from "@/lib/types";
 
 /** Calls one of our API routes as the signed-in user. */
 export async function callApi(path: string, body: unknown): Promise<{ job: Job }> {
+  return callJson(path, body);
+}
+
+export async function callJson<T>(path: string, body: unknown): Promise<T> {
   const { data } = await supabase().auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error("Not signed in.");
@@ -15,7 +19,7 @@ export async function callApi(path: string, body: unknown): Promise<{ job: Job }
   });
   const json = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
   if (!res.ok) throw new Error(json.error ?? `Server error ${res.status}`);
-  return json;
+  return json as T;
 }
 
 export async function loadJobs(): Promise<Job[]> {

@@ -1,26 +1,82 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { findUrl } from "@/lib/extract-ad";
 import type { Job } from "@/lib/types";
-import { callApi } from "./api";
+import { callApi, callJson } from "./api";
 
-export function CheckView({ onDone }: { onDone: (job: Job) => void }) {
+export type Incoming = { text?: string; url?: string; from: "share" | "bookmark" };
+
+export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; incoming: Incoming | null }) {
   const [ad, setAd] = useState("");
   const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"" | "check" | "fetch">("");
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+
+  async function readLink(link: string) {
+    setBusy("fetch");
+    setError("");
+    setNote("");
+    try {
+      const r = await callJson<{ text: string; source: string; url: string }>("/api/fetch-ad", { url: link });
+      setAd(r.text);
+      setUrl(r.url);
+      setNote(r.source === "jobposting" ? "Ad read from the page. Check it looks complete, then click Check fit." : "Read the whole page. Remove anything that isn't the ad if you like, then click Check fit.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  // A shared link or a page sent by the bookmark button.
+  const handled = useRef<Incoming | null>(null);
+  useEffect(() => {
+    if (!incoming || handled.current === incoming) return;
+    handled.current = incoming;
+    const link = incoming.url || findUrl(incoming.text);
+    const text = (incoming.text ?? "").trim();
+    if (link) setUrl(link);
+    if (text.length > 200) {
+      setAd(text);
+      setNote(incoming.from === "bookmark" ? "Ad text taken from the page. Check it, then click Check fit." : "Shared text added. Check it, then click Check fit.");
+    } else if (link) {
+      readLink(link);
+    }
+  }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function paste() {
+    setError("");
+    setNote("");
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (!t) return setError("The clipboard is empty. Copy the ad text or link first.");
+      const link = findUrl(t);
+      if (link && t.length < link.length + 40) {
+        setUrl(link);
+        readLink(link);
+      } else {
+        setAd(t);
+        setNote("Pasted. Check it looks complete, then click Check fit.");
+      }
+    } catch {
+      setError("Your browser didn't allow reading the clipboard. Tap and hold in the box below and choose Paste.");
+    }
+  }
 
   async function check() {
-    setBusy(true);
+    setBusy("check");
     setError("");
     try {
       const { job } = await callApi("/api/check", { ad, url: url || undefined });
       setAd("");
       setUrl("");
+      setNote("");
       onDone(job);
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
@@ -29,26 +85,109 @@ export function CheckView({ onDone }: { onDone: (job: Job) => void }) {
       <div>
         <h1>Check a job</h1>
         <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
-          Paste the full ad text, in any language. Copy it from the page rather than the link, since many job sites block
-          automatic reading.
+          Paste the ad text or a link, in any language.
         </p>
       </div>
       <div className="card">
+        <div className="btns">
+          <button className="btn" onClick={paste} disabled={!!busy}>
+            Paste from clipboard
+          </button>
+        </div>
+        <label>
+          Link to the ad
+          <div style={{ display: "flex", gap: 8 }}>
+            <input id="url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" style={{ flex: 1 }} />
+            <button className="btn" style={{ flex: "none" }} disabled={!!busy || !/^https?:\/\/.+\..+/.test(url)} onClick={(e) => { e.preventDefault(); readLink(url); }}>
+              {busy === "fetch" ? "Reading…" : "Read ad"}
+            </button>
+          </div>
+        </label>
         <label>
           Job ad
-          <textarea id="ad" value={ad} onChange={(e) => setAd(e.target.value)} style={{ minHeight: 360 }} placeholder="Paste the job ad here" />
+          <textarea id="ad" value={ad} onChange={(e) => setAd(e.target.value)} style={{ minHeight: 320 }} placeholder="Paste the job ad here, or read it from the link above" />
         </label>
-        <label>
-          Link to the ad (optional, for your records)
-          <input id="url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
-        </label>
+        {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
         <div className="btns" style={{ alignItems: "center" }}>
-          <button className="btn primary" onClick={check} disabled={busy || ad.trim().length < 20}>
-            {busy ? "Checking… about 10 to 30 seconds" : "Check fit"}
+          <button className="btn primary" onClick={check} disabled={!!busy || ad.trim().length < 20}>
+            {busy === "check" ? "Checking… about 10 to 30 seconds" : "Check fit"}
           </button>
         </div>
         {error && <div className="error">{error}</div>}
       </div>
+
+      <FasterWays />
     </>
+  );
+}
+
+/** The bookmark button's code. It runs on the job site's page, so it is plain, self-contained JavaScript. */
+function bookmarkletSource(origin: string): string {
+  const code = `(()=>{const A=${JSON.stringify(origin)};let t=String(getSelection()).trim();
+if(t.length<200){let jp=null;const f=d=>Array.isArray(d)?d.map(f).find(Boolean):d&&typeof d==="object"?([].concat(d["@type"]).includes("JobPosting")?d:d["@graph"]?f(d["@graph"]):null):null;
+document.querySelectorAll('script[type="application/ld+json"]').forEach(s=>{try{jp=jp||f(JSON.parse(s.textContent))}catch(e){}});
+if(jp&&jp.description){const doc=new DOMParser().parseFromString(String(jp.description).replace(/<li[^>]*>/gi,"\\n- ").replace(/<(br|\\/p|\\/div|\\/h\\d)[^>]*>/gi,"\\n"),"text/html");
+t=[jp.title,jp.hiringOrganization&&jp.hiringOrganization.name,doc.body.textContent].filter(Boolean).join("\\n\\n")}else{t=document.body.innerText}}
+const w=open(A+"/?from=bookmark","belegfit");if(!w){alert("Allow pop-ups for this site to send ads to Belegfit.");return}
+const m={type:"belegfit-ad",text:t.slice(0,40000),url:location.href};let n=0;
+const i=setInterval(()=>{try{w.postMessage(m,A)}catch(e){}if(++n>60)clearInterval(i)},500);
+addEventListener("message",e=>{if(e.origin===A&&e.data==="belegfit-ack")clearInterval(i)})})()`;
+  return "javascript:" + encodeURIComponent(code.replace(/\n/g, ""));
+}
+
+function FasterWays() {
+  const link = useRef<HTMLAnchorElement>(null);
+  const [copied, setCopied] = useState("");
+  useEffect(() => {
+    // React won't render a javascript: link itself, so it is set here.
+    link.current?.setAttribute("href", bookmarkletSource(window.location.origin));
+  }, []);
+
+  return (
+    <details className="card">
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>Faster ways to add an ad</summary>
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div>
+          <b>On a computer: the bookmark button</b>
+          <p style={{ margin: "4px 0 8px" }}>
+            Drag this button to your bookmarks bar. On any job page, click it, and Belegfit opens with the ad. Select part of the page first to send only that part.
+          </p>
+          <div className="btns" style={{ alignItems: "center" }}>
+            <a ref={link} className="btn primary" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }} onClick={(e) => e.preventDefault()}>
+              + Belegfit
+            </a>
+            <button
+              className="btn"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(bookmarkletSource(window.location.origin));
+                  setCopied("Copied. Make a new bookmark and paste this as its address.");
+                } catch {
+                  setCopied("Copy failed. Drag the button instead.");
+                }
+              }}
+            >
+              Copy bookmark code
+            </button>
+          </div>
+          {copied && <div className="muted small" style={{ marginTop: 6 }}>{copied}</div>}
+        </div>
+        <div>
+          <b>On Android: share to Belegfit</b>
+          <p style={{ margin: "4px 0 0" }}>
+            Install Belegfit first: Chrome menu → <b>Install app</b>. Then, in any app, tap <b>Share</b> on a job ad and choose Belegfit.
+          </p>
+        </div>
+        <div>
+          <b>On iPhone: copy, then paste</b>
+          <p style={{ margin: "4px 0 0" }}>
+            iPhones don&apos;t let web apps appear in the share menu. Copy the ad&apos;s link or text, open Belegfit from your Home Screen, and tap <b>Paste from clipboard</b>.
+          </p>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          Reading from a link works on most company career pages. LinkedIn and some job boards block it. Then copy the text instead.
+        </p>
+      </div>
+    </details>
   );
 }
