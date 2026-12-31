@@ -67,7 +67,7 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
     setNote("");
     try {
       const t = (await navigator.clipboard.readText()).trim();
-      if (!t) return setError("The clipboard is empty. Copy the ad text or link first.");
+      if (!t) return setError("Nothing copied yet. On the job site, select the ad text (or copy its link), copy it, then click Paste copied ad.");
       const link = findUrl(t);
       if (link && t.length < link.length + 40) {
         setUrl(link);
@@ -108,10 +108,13 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
         </p>
       </div>
       <div className="card">
-        <div className="btns">
+        <div className="btns" style={{ alignItems: "center" }}>
           <button className="btn" onClick={paste} disabled={!!busy}>
-            Paste from clipboard
+            Paste copied ad
           </button>
+          <span className="muted small" style={{ flex: "1 1 260px" }}>
+            Copy the ad&apos;s text or its link on the job site, then click this. A link is read for you. Or paste straight into the box below.
+          </span>
         </div>
         <label>
           Link to the ad <span className="muted small" style={{ fontWeight: 400 }}>(keep it, to find the ad again when you apply)</span>
@@ -213,7 +216,7 @@ function FasterWays() {
         <div>
           <b>On iPhone: copy, then paste</b>
           <p style={{ margin: "4px 0 0" }}>
-            iPhones don&apos;t let web apps appear in the share menu. Copy the ad&apos;s link or text, open Belegfit from your Home Screen, and tap <b>Paste from clipboard</b>.
+            iPhones don&apos;t let web apps appear in the share menu. Copy the ad&apos;s link or text, open Belegfit from your Home Screen, and tap <b>Paste copied ad</b>.
           </p>
         </div>
         <p className="muted small" style={{ margin: 0 }}>

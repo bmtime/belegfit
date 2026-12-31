@@ -5,6 +5,7 @@ import { isMissingSchema, MIGRATION_HINT } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
 import type { Cv } from "@/lib/types";
 import { callJson } from "./api";
+import { CvPreview } from "./CvPreview";
 
 /**
  * Several named CVs (after migration 003), or the single old CV before it.
@@ -159,6 +160,8 @@ function CvEditor({
   const [note, setNote] = useState("");
   const [undo, setUndo] = useState<string | null>(null);
   const [dropped, setDropped] = useState<string[]>([]);
+  const [mode, setMode] = useState<"view" | "edit">(initialText.trim() ? "view" : "edit");
+  const [showLines, setShowLines] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
   async function upload(f: File) {
@@ -217,6 +220,7 @@ function CvEditor({
     try {
       await onSave({ name: name.trim(), text });
       setStatus("Saved.");
+      setMode("view");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -226,7 +230,47 @@ function CvEditor({
 
   const unsaved = text !== initialText || name !== initialName;
 
+  const toggle = (
+    <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+      <div className="seg-tabs" role="group" aria-label="View or edit this CV">
+        <button aria-pressed={mode === "view"} onClick={() => setMode("view")} disabled={!text.trim()}>
+          View
+        </button>
+        <button aria-pressed={mode === "edit"} onClick={() => setMode("edit")}>
+          Edit
+        </button>
+      </div>
+      {mode === "view" && (
+        <label style={{ flexDirection: "row", alignItems: "center", gap: 8, fontWeight: 400 }} className="small">
+          <input type="checkbox" checked={showLines} onChange={(e) => setShowLines(e.target.checked)} />
+          Show line numbers (the ones fit reports point to)
+        </label>
+      )}
+    </div>
+  );
+
+  if (mode === "view" && text.trim()) {
+    return (
+      <>
+        {toggle}
+        {unsaved && <div className="panel-warn small">You have changes that aren&apos;t saved yet. Switch to Edit to save them.</div>}
+        <CvPreview text={text} cvName={name} showLines={showLines} />
+        <div className="btns" style={{ alignItems: "center" }}>
+          {extra}
+          <span className="muted small">
+            {numberCv(text).length} lines · {status}
+          </span>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          This view only rearranges your own lines. If a heading or date is grouped oddly, put it on its own line in Edit.
+        </p>
+      </>
+    );
+  }
+
   return (
+    <>
+    {toggle}
     <div className="card">
       <label>
         Name
@@ -276,6 +320,7 @@ function CvEditor({
       </div>
       {!isNew && <div className="muted small">Fit reports don&apos;t change when you edit a CV. Re-run a job to use the new version.</div>}
     </div>
+    </>
   );
 }
 
