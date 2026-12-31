@@ -4,8 +4,9 @@ import { supabase } from "@/lib/supabase-client";
 
 export function Login() {
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
-  const [sent, setSent] = useState(false);
+  const [password, setPassword] = useState("");
+  const [mode, setMode] = useState<"password" | "link">("password");
+  const [linkSent, setLinkSent] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -14,74 +15,95 @@ export function Login() {
     const h = new URLSearchParams(window.location.hash.slice(1));
     const desc = h.get("error_description");
     if (desc) {
+      setMode("link");
       setError(
         h.get("error_code") === "otp_expired"
-          ? "That sign-in link has expired or was already used. Each link works once, and only the newest one counts. Send a new one, or use the code from the email."
+          ? "That sign-in link has expired or was already used. Each link works once, and only the newest one counts."
           : desc,
       );
       history.replaceState(null, "", window.location.pathname);
     }
   }, []);
 
-  async function send(e: React.FormEvent) {
+  async function signInWithPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const { error } = await supabase().auth.signInWithPassword({ email: email.trim(), password });
+    setBusy(false);
+    if (error) {
+      setError(
+        /invalid login/i.test(error.message)
+          ? "Wrong email or password. Create your user in Supabase first: Authentication → Users → Add user."
+          : error.message,
+      );
+    }
+  }
+
+  async function sendLink(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     const { error } = await supabase().auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: window.location.origin, shouldCreateUser: false },
     });
     setBusy(false);
     if (error) {
       setError(
         /rate limit/i.test(error.message)
-          ? "Supabase only sends a few sign-in emails per hour. If you already got one, use its code below, or wait and try again later."
+          ? "Supabase's free email sender allows only 2 emails per hour. Use your password, or try again later."
           : error.message,
       );
-      if (/rate limit/i.test(error.message)) setSent(true);
-    } else setSent(true);
-  }
-
-  async function verify(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    const { error } = await supabase().auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" });
-    setBusy(false);
-    if (error) setError(/expired|invalid/i.test(error.message) ? "That code is wrong or has expired. Use the code from the newest email." : error.message);
+    } else setLinkSent(true);
   }
 
   return (
     <div className="center">
       <div className="card" style={{ width: "100%", maxWidth: 420 }}>
         <div className="brand">Belegfit</div>
-        <form onSubmit={send} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <p style={{ margin: 0 }}>Sign in with your email. You get a link and a code, no password.</p>
-          <label>
-            Email
-            <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          </label>
-          <button className={`btn${sent ? "" : " primary"}`} disabled={busy || !email}>
-            {busy && !sent ? "Sending…" : sent ? "Send a new email" : "Send sign-in email"}
-          </button>
-        </form>
 
-        {sent && (
-          <form onSubmit={verify} style={{ display: "flex", flexDirection: "column", gap: 12, borderTop: "1px solid var(--line2)", paddingTop: 12 }}>
-            <p style={{ margin: 0 }}>Click the link in the email, or type the code from it here.</p>
+        {mode === "password" ? (
+          <form onSubmit={signInWithPassword} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label>
-              Code from the email
+              Email
+              <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </label>
+            <label>
+              Password
               <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={10}
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                type="password"
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                style={{ width: "100%", border: "1px solid #cfcfc8", borderRadius: 10, padding: "10px 12px", fontSize: 16 }}
               />
             </label>
-            <button className="btn primary" disabled={busy || code.length < 6}>
-              {busy ? "Checking…" : "Sign in with code"}
+            <button className="btn primary" disabled={busy || !email || !password}>
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+            <button type="button" className="btn" onClick={() => { setMode("link"); setError(""); }}>
+              Email me a sign-in link instead
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={sendLink} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {linkSent ? (
+              <p style={{ margin: 0 }}>Check your inbox and click the newest link. You can close this tab.</p>
+            ) : (
+              <>
+                <label>
+                  Email
+                  <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                </label>
+                <button className="btn primary" disabled={busy || !email}>
+                  {busy ? "Sending…" : "Send sign-in link"}
+                </button>
+              </>
+            )}
+            <button type="button" className="btn" onClick={() => { setMode("password"); setError(""); setLinkSent(false); }}>
+              Use my password instead
             </button>
           </form>
         )}
