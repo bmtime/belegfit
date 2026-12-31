@@ -49,6 +49,17 @@ Each model call asks for JSON, validates it with a zod schema and retries once w
 
 > The email sign-in link is only a backup. Supabase's built-in sender allows 2 emails per hour, and new free projects can't edit the email templates without connecting their own SMTP provider (**Authentication → Emails → SMTP Settings**).
 
+### Optional: sign in with Google
+
+1. In [Google Cloud Console](https://console.cloud.google.com), create a project, then open **Google Auth Platform**.
+2. **Branding**: app name Belegfit and your email. **Audience**: External, and add your Gmail address as a test user. Testing mode is fine for one person and needs no review by Google.
+3. **Clients → Create client → Web application**.
+   - Authorized JavaScript origins: your Vercel address, e.g. `https://belegfit.vercel.app`, and `http://localhost:3000`.
+   - Authorized redirect URIs: the **Callback URL** shown on Supabase's Google provider page, e.g. `https://YOUR-PROJECT.supabase.co/auth/v1/callback`.
+4. Copy the client ID and secret into Supabase: **Authentication → Sign In / Providers → Google**, switch it on, save.
+
+Use the same Gmail address as `ALLOWED_EMAIL`. If a user with that email already exists, Supabase links Google to it.
+
 ### 2. Gemini key
 
 1. Go to [Google AI Studio](https://aistudio.google.com), **Get API key**, create one.

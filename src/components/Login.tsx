@@ -25,6 +25,24 @@ export function Login() {
     }
   }, []);
 
+  async function signInWithGoogle() {
+    setBusy(true);
+    setError("");
+    const { error } = await supabase().auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    // On success the browser leaves for Google, so only errors land here.
+    if (error) {
+      setBusy(false);
+      setError(
+        /provider is not enabled/i.test(error.message)
+          ? "Google sign-in isn't switched on yet. In Supabase: Authentication → Sign In / Providers → Google."
+          : error.message,
+      );
+    }
+  }
+
   async function signInWithPassword(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -63,6 +81,14 @@ export function Login() {
       <div className="card" style={{ width: "100%", maxWidth: 420 }}>
         <div className="brand">Belegfit</div>
 
+        <button type="button" className="btn primary" onClick={signInWithGoogle} disabled={busy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
+            <path fill="#fff" d="M44.5 20H24v8.5h11.8C34.7 33.9 30.1 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 5.9 1.1 8.1 2.9l6.4-6.4C34.6 4.1 29.6 2 24 2 11.8 2 2 11.8 2 24s9.8 22 22 22c11 0 21-8 21-22 0-1.3-.2-2.7-.5-4z" />
+          </svg>
+          Continue with Google
+        </button>
+        <div className="muted small" style={{ textAlign: "center" }}>or</div>
+
         {mode === "password" ? (
           <form onSubmit={signInWithPassword} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label>
@@ -80,7 +106,7 @@ export function Login() {
                 style={{ width: "100%", border: "1px solid #cfcfc8", borderRadius: 10, padding: "10px 12px", fontSize: 16 }}
               />
             </label>
-            <button className="btn primary" disabled={busy || !email || !password}>
+            <button className="btn" disabled={busy || !email || !password}>
               {busy ? "Signing in…" : "Sign in"}
             </button>
             <button type="button" className="btn" onClick={() => { setMode("link"); setError(""); }}>
