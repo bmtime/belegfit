@@ -45,6 +45,13 @@ Each model call asks for JSON, validates it with a zod schema and retries once w
 2. **SQL Editor → New query**, paste all of `supabase/schema.sql`, click **Run**.
 3. **Project settings → API**: copy the **Project URL** and the **publishable key** (or the anon key on older projects).
 4. **Authentication → Sign In / Providers → Email**: keep it on. After you've signed in once yourself, turn off **Allow new users to sign up**.
+5. **Authentication → Emails → Magic Link**: add the sign-in code to the email, so you can type it in instead of clicking. Add this line to the template and save:
+
+   ```html
+   <p>Or type this code in Belegfit: <strong>{{ .Token }}</strong></p>
+   ```
+
+   Supabase's built-in email sender only sends a few emails per hour. If you hit "rate limit exceeded", wait, or connect your own SMTP under **Authentication → Emails → SMTP Settings**.
 
 ### 2. Gemini key
 
