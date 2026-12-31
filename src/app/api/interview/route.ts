@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadCv } from "@/lib/cvs";
 import { getLlm } from "@/lib/llm";
 import { runInterview } from "@/lib/pipeline";
 import { friendlyDbError, saveRun } from "@/lib/runs";
@@ -17,12 +18,13 @@ export async function POST(req: Request) {
     if (!parsed.success) throw new HttpError(400, "Bad request.");
     const { jobId } = parsed.data;
 
-    const [{ data: cvRow }, { data: job, error: jobErr }] = await Promise.all([
-      db.from("cv").select("text").maybeSingle(),
-      db.from("jobs").select("check_result").eq("id", jobId).single(),
-    ]);
+    const { data: job, error: jobErr } = await db.from("jobs").select("*").eq("id", jobId).single();
     if (jobErr || !job?.check_result) throw new HttpError(404, "Job not found, or not checked yet.");
-    if (!cvRow?.text) throw new HttpError(400, "Add your CV first.");
+    // Use the same CV the job was checked against, so line numbers line up.
+    const cvRow = await loadCv(db, (job as { cv_id?: string | null }).cv_id ?? null).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    });
+    if (!cvRow) throw new HttpError(400, "Add your CV first.");
 
     const llm = getLlm();
     const result = await runInterview(llm, cvRow.text, job.check_result as CheckResult);

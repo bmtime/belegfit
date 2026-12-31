@@ -1,4 +1,4 @@
-import type { CheckResult, DraftResult, InterviewResult, VerdictValue } from "./schemas";
+import type { CheckResult, CvComparison, DraftResult, InterviewResult, VerdictValue } from "./schemas";
 
 export type JobStatus = "saved" | "applied" | "interview" | "rejected" | "offer" | "skipped";
 export const STATUSES: JobStatus[] = ["saved", "applied", "interview", "rejected", "offer", "skipped"];
@@ -25,7 +25,13 @@ export type Job = {
   follow_up_at?: string | null;
   notes?: string | null;
   interview_result?: InterviewResult | null;
+  // From migration 003.
+  cv_id?: string | null;
+  cv_name?: string | null;
+  cv_compare?: CvComparison | null;
 };
+
+export type Cv = { id: string; name: string; text: string; is_default: boolean; updated_at: string };
 
 export type Run = {
   id: string;

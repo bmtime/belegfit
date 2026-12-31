@@ -9,10 +9,10 @@ const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
 
 export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Run[]; onChange: (j: Job) => void; onDeleted: () => void }) {
   const r = job.check_result;
-  const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview">("");
+  const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare">("");
   const [error, setError] = useState("");
 
-  async function run(kind: "rerun" | "draft" | "interview", fn: () => Promise<{ job: Job }>) {
+  async function run(kind: "rerun" | "draft" | "interview" | "compare", fn: () => Promise<{ job: Job }>) {
     setBusy(kind);
     setError("");
     try {
@@ -34,7 +34,8 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
       <div className="row" style={{ alignItems: "flex-end", justifyContent: "space-between", gap: 16 }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div className="muted small">
-            Checked {fmtDate(job.created_at)} · {job.model} · prompts {job.prompt_version}
+            Checked {fmtDate(job.created_at)}
+            {job.cv_name ? <> against <b>{job.cv_name}</b></> : null} · {job.model} · prompts {job.prompt_version}
             {job.url && (
               <>
                 {" · "}
@@ -163,6 +164,16 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               </tbody>
             </table>
           </div>
+
+          {"cv_compare" in job && (
+            <CompareCvs
+              job={job}
+              busy={busy === "compare"}
+              disabled={!!busy}
+              onCompare={() => run("compare", () => callApi("/api/compare-cvs", { jobId: job.id }))}
+              onUse={(cvId) => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId }))}
+            />
+          )}
 
           <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", () => callApi("/api/draft", { jobId: job.id, language }))} />
 
@@ -341,6 +352,64 @@ function InterviewPrep({ job, busy, disabled, onRun }: { job: Job; busy: boolean
           <b>Ask them</b>
           <ul className="tight">{r.interview.ask_them.map((a, i) => <li key={i}>{a}</li>)}</ul>
           <div className="muted small">{r.trace.map((t) => `${t.step} ${(t.ms / 1000).toFixed(1)} s · ${t.model}`).join(" · ")}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CompareCvs({ job, busy, disabled, onCompare, onUse }: { job: Job; busy: boolean; disabled: boolean; onCompare: () => void; onUse: (cvId: string) => void }) {
+  const c = job.cv_compare;
+  const rank = { apply: 0, stretch: 1, skip: 2 } as const;
+  const results = c ? [...c.results].sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.counts.matched - a.counts.matched) : [];
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <h2>Which CV fits best?</h2>
+        <button className="btn" disabled={disabled} onClick={onCompare}>
+          {busy ? "Comparing… up to a minute" : c ? "Compare again" : "Compare my CVs"}
+        </button>
+      </div>
+      {!c && <p className="muted" style={{ margin: 0 }}>Checks this job against each of your CVs, on the same requirements. Two AI calls per CV.</p>}
+      {c && (
+        <>
+          <div className="scroll">
+            <table className="t stack">
+              <thead>
+                <tr>
+                  <th scope="col" style={{ width: "24%" }}>CV</th>
+                  <th scope="col" style={{ width: "12%" }}>Verdict</th>
+                  <th scope="col" style={{ width: "16%" }}>Matched · partial · missing</th>
+                  <th scope="col" style={{ width: "32%" }}>Must-haves missing</th>
+                  <th scope="col" style={{ width: "16%" }}><span className="muted">Action</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.map((r) => (
+                  <tr key={r.cv_id}>
+                    <th scope="row">
+                      {r.cv_name}
+                      {r.cv_id === job.cv_id && <div className="muted small">used for this report</div>}
+                    </th>
+                    <td data-l="Verdict"><span className={`chip ${r.verdict}`}>{r.verdict}</span></td>
+                    <td data-l="Counts">{r.counts.matched} · {r.counts.partial} · {r.counts.missing}</td>
+                    <td data-l="Missing">{r.must_missing.length ? r.must_missing.join("; ") : <span className="muted">none</span>}</td>
+                    <td data-l="">
+                      {r.cv_id !== job.cv_id && (
+                        <button className="btn" disabled={disabled} onClick={() => onUse(r.cv_id)}>
+                          Use this CV
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {c.error && <div className="panel-warn small">{c.error}</div>}
+          <div className="muted small">
+            {new Date(c.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {c.model}. &ldquo;Use this CV&rdquo; re-runs the full report with it, so drafts and interview prep use it too.
+          </div>
         </>
       )}
     </div>

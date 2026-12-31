@@ -55,3 +55,13 @@ describe("byModelFromRuns", () => {
     expect(m).toMatchObject({ key: "m1 · v1", runs: 2, judged: 2, agree: 1, medianSec: 3 });
   });
 });
+
+describe("comparing CVs", () => {
+  it("reuses the extracted requirements and skips the extract call", async () => {
+    const llm = getLlm("mock");
+    const first = await runCheck(llm, cv, golden[0].ad);
+    const other = await runCheck(llm, "Languages: German C2\nRan Scrum and Jira backlog for a product team", "", { extract: first.extract });
+    expect(other.extract.requirements).toEqual(first.extract.requirements);
+    expect(other.trace.map((t) => t.step)).toEqual(["match", "grounding check", "verdict"]);
+  });
+});

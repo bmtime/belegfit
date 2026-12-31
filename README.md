@@ -100,8 +100,8 @@ When a new file appears in `supabase/migrations/`, run it once in the SQL Editor
 
 ## Use it
 
-1. **My CV**: upload your CV as PDF or Word, or paste it. If a PDF comes out jumbled, click **Tidy with AI**: it puts one point per line, and code drops any line whose wording doesn't match your original. Check it and save.
-2. **Check a job**: paste the ad text and click **Check fit**.
+1. **My CV**: add one CV per kind of role (for example *Product Owner*, *AI Engineer*) plus your general LinkedIn profile (LinkedIn → your profile → **Resources** → **Save to PDF**, then upload it). Upload PDF or Word, or paste. If a PDF comes out jumbled, click **Tidy with AI**: it puts one point per line, and code drops any line whose wording doesn't match your original. Check it and save.
+2. **Check a job**: paste the ad text or link, pick which CV to check against, and click **Check fit**. On the report, **Compare my CVs** shows which CV fits that job best, and **Use this CV** re-runs the report with it.
 3. Read the report. Then, on the left, **save your own verdict** with one line of reasoning. Try to decide before reading the agent's.
 4. If you apply: **Draft application**, choose the letter language, read the fact check, copy.
 5. **Prepare for interview** on any job: likely questions with answers built from your CV, the gaps they'll probe, and questions to ask them.

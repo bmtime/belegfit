@@ -19,18 +19,30 @@ const MAX_AD = 20_000;
 const MAX_CV = 20_000;
 
 /** Job ad + CV → requirements, grounded evidence, verdict. Three model calls. */
-export async function runCheck(llm: Llm, cvText: string, ad: string): Promise<CheckResult> {
+export async function runCheck(
+  llm: Llm,
+  cvText: string,
+  ad: string,
+  opts: { extract?: Extract } = {},
+): Promise<CheckResult> {
   if (!cvText.trim()) throw new Error("Add your CV first.");
-  if (!ad.trim()) throw new Error("Paste a job ad first.");
+  if (!ad.trim() && !opts.extract) throw new Error("Paste a job ad first.");
   const cv = numberCv(cvText.slice(0, MAX_CV));
   const trace: TraceStep[] = [];
 
-  const ex = await askJson(
-    llm,
-    { task: "extract", system: extractPrompt.system, user: extractPrompt.user(ad.slice(0, MAX_AD)) },
-    Extract,
-  );
-  trace.push({ step: "extract", ms: ex.ms, model: ex.model, retried: ex.retried });
+  // Comparing CVs reuses the requirements already read from the ad, so every CV is judged on the same list.
+  let ex: { data: Extract };
+  if (opts.extract) {
+    ex = { data: opts.extract };
+  } else {
+    const r = await askJson(
+      llm,
+      { task: "extract", system: extractPrompt.system, user: extractPrompt.user(ad.slice(0, MAX_AD)) },
+      Extract,
+    );
+    trace.push({ step: "extract", ms: r.ms, model: r.model, retried: r.retried });
+    ex = r;
+  }
   const requirements = ex.data.requirements.map((r, i) => ({ ...r, id: r.id || `r${i + 1}` }));
 
   const ma = await askJson(

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { findUrl } from "@/lib/extract-ad";
+import { supabase } from "@/lib/supabase-client";
 import type { Job } from "@/lib/types";
 import { callApi, callJson } from "./api";
 
@@ -12,6 +13,22 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
   const [busy, setBusy] = useState<"" | "check" | "fetch">("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [cvs, setCvs] = useState<{ id: string; name: string; is_default: boolean }[]>([]);
+  const [cvId, setCvId] = useState("");
+
+  useEffect(() => {
+    // Fails quietly before migration 003: then there is just one CV.
+    supabase()
+      .from("cvs")
+      .select("id, name, is_default")
+      .order("is_default", { ascending: false })
+      .order("updated_at", { ascending: false })
+      .then(({ data }) => {
+        const list = (data ?? []) as { id: string; name: string; is_default: boolean }[];
+        setCvs(list);
+        if (list[0]) setCvId(list[0].id);
+      });
+  }, []);
 
   async function readLink(link: string) {
     setBusy("fetch");
@@ -68,7 +85,7 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
     setBusy("check");
     setError("");
     try {
-      const { job } = await callApi("/api/check", { ad, url: url || undefined });
+      const { job } = await callApi("/api/check", { ad, url: url || undefined, cvId: cvId || undefined });
       setAd("");
       setUrl("");
       setNote("");
@@ -108,6 +125,19 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
           <textarea id="ad" value={ad} onChange={(e) => setAd(e.target.value)} style={{ minHeight: 320 }} placeholder="Paste the job ad here, or read it from the link above" />
         </label>
         {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
+        {cvs.length > 1 && (
+          <label style={{ maxWidth: 360 }}>
+            Check against
+            <select value={cvId} onChange={(e) => setCvId(e.target.value)}>
+              {cvs.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.is_default ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="btns" style={{ alignItems: "center" }}>
           <button className="btn primary" onClick={check} disabled={!!busy || ad.trim().length < 20}>
             {busy === "check" ? "Checking… about 10 to 30 seconds" : "Check fit"}

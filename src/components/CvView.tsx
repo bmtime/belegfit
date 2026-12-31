@@ -1,52 +1,165 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { numberCv } from "@/lib/grounding";
+import { isMissingSchema, MIGRATION_HINT } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
+import type { Cv } from "@/lib/types";
 import { callJson } from "./api";
 
+/**
+ * Several named CVs (after migration 003), or the single old CV before it.
+ */
 export function CvView({ onSaved }: { onSaved: () => void }) {
-  const [text, setText] = useState("");
-  const [savedText, setSavedText] = useState("");
-  const [loaded, setLoaded] = useState(false);
-  const [status, setStatus] = useState("");
+  const [cvs, setCvs] = useState<Cv[] | null>(null);
+  const [legacy, setLegacy] = useState(false);
+  const [selected, setSelected] = useState<string | "new" | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async (select?: string) => {
+    const { data, error } = await supabase().from("cvs").select("*").order("is_default", { ascending: false }).order("updated_at", { ascending: false });
+    if (error) {
+      if (isMissingSchema(error.message)) setLegacy(true);
+      else setError(error.message);
+      setCvs([]);
+      return;
+    }
+    const list = (data ?? []) as Cv[];
+    setCvs(list);
+    setSelected((cur) => select ?? (cur && cur !== "new" && list.some((c) => c.id === cur) ? cur : list[0]?.id ?? "new"));
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (cvs === null) return <div className="muted">Loading…</div>;
+  if (legacy) return <LegacyCv onSaved={onSaved} />;
+
+  const cv = cvs.find((c) => c.id === selected) ?? null;
+
+  async function saveCv(fields: { name: string; text: string }) {
+    const { data: u } = await supabase().auth.getUser();
+    if (selected === "new" || !cv) {
+      const { data, error } = await supabase()
+        .from("cvs")
+        .insert({ user_id: u.user?.id, name: fields.name, text: fields.text, is_default: cvs!.length === 0 })
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      await load((data as Cv).id);
+    } else {
+      const { error } = await supabase().from("cvs").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", cv.id);
+      if (error) throw new Error(error.message);
+      await load(cv.id);
+    }
+    onSaved();
+  }
+
+  async function makeDefault(id: string) {
+    setError("");
+    // Clear the old default first: only one CV may be the default.
+    const sb = supabase();
+    const a = await sb.from("cvs").update({ is_default: false }).eq("is_default", true);
+    const b = await sb.from("cvs").update({ is_default: true }).eq("id", id);
+    if (a.error || b.error) setError((a.error ?? b.error)!.message);
+    await load(id);
+  }
+
+  async function remove(id: string) {
+    if (!window.confirm("Delete this CV? Jobs checked with it keep their reports.")) return;
+    const { error } = await supabase().from("cvs").delete().eq("id", id);
+    if (error) return setError(error.message);
+    await load();
+  }
+
+  return (
+    <>
+      <div>
+        <h1>Your CVs</h1>
+        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
+          Keep one CV per kind of role, plus your general LinkedIn profile. You choose which one to use when you check a job, and a job page can compare them all.
+        </p>
+      </div>
+
+      <div className="pipeline" role="tablist" aria-label="Your CVs">
+        {cvs.map((c) => (
+          <button key={c.id} role="tab" className="pill" aria-pressed={selected === c.id} aria-selected={selected === c.id} onClick={() => setSelected(c.id)}>
+            {c.name}
+            {c.is_default && <b>default</b>}
+          </button>
+        ))}
+        <button className="pill" role="tab" aria-pressed={selected === "new"} aria-selected={selected === "new"} onClick={() => setSelected("new")}>
+          + New CV
+        </button>
+      </div>
+      {error && <div className="error">{error}</div>}
+
+      <CvEditor
+        key={selected ?? "none"}
+        initialName={cv?.name ?? (cvs.length === 0 ? "Main CV" : "")}
+        initialText={cv?.text ?? ""}
+        savedAt={cv?.updated_at ?? null}
+        isNew={!cv}
+        onSave={saveCv}
+        extra={
+          cv && (
+            <>
+              {!cv.is_default && (
+                <button className="btn" onClick={() => makeDefault(cv.id)}>
+                  Make default
+                </button>
+              )}
+              <button className="btn" onClick={() => remove(cv.id)}>
+                Delete
+              </button>
+            </>
+          )
+        }
+      />
+
+      <details className="card">
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add your LinkedIn profile</summary>
+        <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>
+          <li>On a computer, open your profile on linkedin.com.</li>
+          <li>
+            Under your name, click <b>Resources</b> (or <b>More</b>), then <b>Save to PDF</b>.
+          </li>
+          <li>
+            Here, click <b>+ New CV</b>, name it &ldquo;LinkedIn&rdquo;, and upload that PDF. LinkedIn&apos;s PDFs use two columns, so click <b>Tidy with AI</b> before saving.
+          </li>
+        </ol>
+        <p className="muted small" style={{ margin: 0 }}>
+          LinkedIn doesn&apos;t let other apps read your full profile directly, so its own PDF export is the reliable way.
+        </p>
+      </details>
+    </>
+  );
+}
+
+function CvEditor({
+  initialName,
+  initialText,
+  savedAt,
+  isNew,
+  onSave,
+  extra,
+}: {
+  initialName: string;
+  initialText: string;
+  savedAt: string | null;
+  isNew: boolean;
+  onSave: (f: { name: string; text: string }) => Promise<void>;
+  extra?: React.ReactNode;
+}) {
+  const [name, setName] = useState(initialName);
+  const [text, setText] = useState(initialText);
+  const [status, setStatus] = useState(savedAt ? `Last saved ${new Date(savedAt).toLocaleString("en-GB")}` : "");
   const [busy, setBusy] = useState<"" | "upload" | "tidy" | "save">("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [undo, setUndo] = useState<string | null>(null);
   const [dropped, setDropped] = useState<string[]>([]);
   const file = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    supabase()
-      .from("cv")
-      .select("text, updated_at")
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (error) setStatus(error.message);
-        if (data) {
-          setText(data.text);
-          setSavedText(data.text);
-          setStatus(`Last saved ${new Date(data.updated_at).toLocaleString("en-GB")}`);
-        }
-        setLoaded(true);
-      });
-  }, []);
-
-  async function save() {
-    setBusy("save");
-    setStatus("Saving…");
-    const { data: u } = await supabase().auth.getUser();
-    const { error } = await supabase()
-      .from("cv")
-      .upsert({ user_id: u.user?.id, text, updated_at: new Date().toISOString() });
-    setBusy("");
-    if (error) setStatus(error.message);
-    else {
-      setSavedText(text);
-      setStatus("Saved.");
-      onSaved();
-    }
-  }
 
   async function upload(f: File) {
     setBusy("upload");
@@ -57,15 +170,12 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
       const { data } = await supabase().auth.getSession();
       const body = new FormData();
       body.append("file", f);
-      const res = await fetch("/api/parse-cv", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` },
-        body,
-      });
+      const res = await fetch("/api/parse-cv", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body });
       const json = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
       if (!res.ok) throw new Error(json.error ?? `Server error ${res.status}`);
       setUndo(text);
       setText(json.text);
+      if (!name.trim()) setName(f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 60));
       setNote(
         json.format === "pdf"
           ? `Read ${json.pages ?? ""} page${json.pages === 1 ? "" : "s"} from the PDF. PDFs often come out jumbled: check it, or click Tidy with AI. Then save.`
@@ -100,81 +210,103 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
     }
   }
 
-  const lines = numberCv(text).length;
-  const unsaved = loaded && text !== savedText;
+  async function save() {
+    if (!name.trim()) return setError("Give this CV a name, for example “Product Owner”.");
+    setBusy("save");
+    setError("");
+    try {
+      await onSave({ name: name.trim(), text });
+      setStatus("Saved.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
 
+  const unsaved = text !== initialText || name !== initialName;
+
+  return (
+    <div className="card">
+      <label>
+        Name
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Product Owner, AI Engineer, LinkedIn" maxLength={60} />
+      </label>
+      <div className="btns">
+        <input
+          ref={file}
+          type="file"
+          accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+          style={{ display: "none" }}
+          onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
+        />
+        <button className="btn" disabled={!!busy} onClick={() => file.current?.click()}>
+          {busy === "upload" ? "Reading file…" : "Upload PDF or Word"}
+        </button>
+        <button className="btn" disabled={!!busy || text.trim().length < 50} onClick={tidy} title="Puts one point per line. Every line is checked against your original.">
+          {busy === "tidy" ? "Tidying…" : "Tidy with AI"}
+        </button>
+        {undo !== null && (
+          <button className="btn" disabled={!!busy} onClick={() => { setText(undo); setUndo(null); setNote(""); setDropped([]); }}>
+            Undo
+          </button>
+        )}
+      </div>
+      <label>
+        CV text
+        <textarea id="cv" value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 420 }} placeholder="Paste your CV here, or upload it above. One point per line works best." />
+      </label>
+      {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
+      {dropped.length > 0 && (
+        <details className="panel-warn">
+          <summary style={{ cursor: "pointer", fontWeight: 600 }}>Lines left out ({dropped.length})</summary>
+          <ul className="tight small">{dropped.map((d, i) => <li key={i}>{d}</li>)}</ul>
+          <div className="small">If one of these matters, copy the original wording back in by hand.</div>
+        </details>
+      )}
+      {error && <div className="error">{error}</div>}
+      <div className="btns" style={{ alignItems: "center" }}>
+        <button className="btn primary" onClick={save} disabled={!!busy || !unsaved || !text.trim()}>
+          {busy === "save" ? "Saving…" : isNew ? "Save new CV" : "Save CV"}
+        </button>
+        {extra}
+        <span className="muted small">
+          {numberCv(text).length} lines · {unsaved ? "Not saved yet" : status}
+        </span>
+      </div>
+      {!isNew && <div className="muted small">Fit reports don&apos;t change when you edit a CV. Re-run a job to use the new version.</div>}
+    </div>
+  );
+}
+
+/** Before migration 003: one CV in the old table. */
+function LegacyCv({ onSaved }: { onSaved: () => void }) {
+  const [row, setRow] = useState<{ text: string; updated_at: string } | null | undefined>(undefined);
+  useEffect(() => {
+    supabase().from("cv").select("text, updated_at").maybeSingle().then(({ data }) => setRow(data ?? null));
+  }, []);
+  if (row === undefined) return <div className="muted">Loading…</div>;
   return (
     <>
       <div>
         <h1>Your CV</h1>
-        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
-          Upload a PDF or Word file, or paste the text. Each line gets a number, and every match in a fit report points to one, so one point per line works best.
-          Fit reports don&apos;t change when you edit this. Re-run a job to use the new version.
+        <p className="muted small" style={{ margin: "6px 0 0", maxWidth: 760 }}>
+          To keep several CVs, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}
         </p>
       </div>
-      <div className="card">
-        <div className="btns">
-          <input
-            ref={file}
-            type="file"
-            accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
-            style={{ display: "none" }}
-            onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
-          />
-          <button className="btn" disabled={!loaded || !!busy} onClick={() => file.current?.click()}>
-            {busy === "upload" ? "Reading file…" : "Upload PDF or Word"}
-          </button>
-          <button className="btn" disabled={!loaded || !!busy || text.trim().length < 50} onClick={tidy} title="Puts one point per line. Every line is checked against your original.">
-            {busy === "tidy" ? "Tidying…" : "Tidy with AI"}
-          </button>
-          {undo !== null && (
-            <button
-              className="btn"
-              disabled={!!busy}
-              onClick={() => {
-                setText(undo);
-                setUndo(null);
-                setNote("");
-                setDropped([]);
-              }}
-            >
-              Undo
-            </button>
-          )}
-        </div>
-        <label>
-          CV text
-          <textarea
-            id="cv"
-            value={text}
-            disabled={!loaded}
-            onChange={(e) => setText(e.target.value)}
-            style={{ minHeight: 420 }}
-            placeholder="Paste your CV here, or upload it above"
-          />
-        </label>
-        {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
-        {dropped.length > 0 && (
-          <details className="panel-warn">
-            <summary style={{ cursor: "pointer", fontWeight: 600 }}>Lines left out ({dropped.length})</summary>
-            <ul className="tight small">
-              {dropped.map((d, i) => (
-                <li key={i}>{d}</li>
-              ))}
-            </ul>
-            <div className="small">If one of these matters, copy the original wording back in by hand.</div>
-          </details>
-        )}
-        {error && <div className="error">{error}</div>}
-        <div className="btns" style={{ alignItems: "center" }}>
-          <button className="btn primary" onClick={save} disabled={!loaded || !!busy || !unsaved}>
-            {busy === "save" ? "Saving…" : "Save CV"}
-          </button>
-          <span className="muted small">
-            {lines} lines · {unsaved ? "Not saved yet" : status}
-          </span>
-        </div>
-      </div>
+      <CvEditor
+        initialName="My CV"
+        initialText={row?.text ?? ""}
+        savedAt={row?.updated_at ?? null}
+        isNew={false}
+        onSave={async ({ text }) => {
+          const { data: u } = await supabase().auth.getUser();
+          const { error } = await supabase().from("cv").upsert({ user_id: u.user?.id, text, updated_at: new Date().toISOString() });
+          if (error) throw new Error(error.message);
+          setRow({ text, updated_at: new Date().toISOString() });
+          onSaved();
+        }}
+      />
     </>
   );
 }

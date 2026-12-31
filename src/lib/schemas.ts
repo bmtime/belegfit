@@ -104,3 +104,18 @@ export type InterviewResult = {
   trace: TraceStep[];
   prompt_version: string;
 };
+
+export type CvComparison = {
+  at: string;
+  model: string;
+  results: {
+    cv_id: string;
+    cv_name: string;
+    verdict: VerdictValue;
+    rule_verdict: VerdictValue;
+    summary: string;
+    counts: { matched: number; partial: number; missing: number; downgraded: number };
+    must_missing: string[];
+  }[];
+  error?: string;
+};
