@@ -98,3 +98,14 @@ Rules:
 - Keep every fact. Leave out nothing else.`,
   user: (text: string) => `<cv>\n${text}\n</cv>`,
 };
+
+export const reassessPrompt = {
+  system: `${verdictPrompt.system}
+You also get "candidate_notes": the candidate's own clarifications on some requirements, and sometimes the status they believe is right.
+- Take the notes into account: they are the candidate's word about their own background.
+- A note is not in the CV. Anything the verdict relies on from a note must also be stated in the CV or application, so add it to "dont_claim" as "Only if your CV or letter says so: …" when it is not in the CV.
+- If a note does not change the picture, say so in the summary.
+- When "fixed_by_candidate" is true, use the candidate's status for that row as final.
+- Also return "rows": one entry for each requirement that has a note, with its "req_id", the "status" you now give it (matched, partial or missing) taking the note into account, and a one-sentence "reason". Be honest: a note that adds nothing relevant keeps the status.`,
+  user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
+};

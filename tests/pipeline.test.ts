@@ -65,3 +65,22 @@ describe("comparing CVs", () => {
     expect(other.trace.map((t) => t.step)).toEqual(["match", "grounding check", "verdict"]);
   });
 });
+
+import { runReassess } from "../src/lib/pipeline";
+import { reqKey } from "../src/lib/grounding";
+
+describe("re-assess with notes", () => {
+  it("sends notes keyed by requirement text and returns a status per noted row", async () => {
+    const llm = getLlm("mock");
+    const r = await runCheck(llm, cv, golden[0].ad);
+    const req = r.extract.requirements[0];
+    const feedback = { rows: { [reqKey(req.text)]: { req_text: req.text, comment: "I did this for 3 years", status: "matched" as const, at: "" } } };
+    const out = await runReassess(llm, r, feedback);
+    expect(out.rows).toEqual([{ req_id: req.id, status: "matched", reason: expect.any(String) }]);
+    expect(["apply", "stretch", "skip"]).toContain(out.verdict.verdict);
+  });
+  it("refuses without notes", async () => {
+    const r = await runCheck(getLlm("mock"), cv, golden[0].ad);
+    await expect(runReassess(getLlm("mock"), r, { rows: {} })).rejects.toThrow(/note/);
+  });
+});

@@ -45,8 +45,15 @@ export async function POST(req: Request) {
       ...(cv.id ? { cv_id: cv.id, cv_name: cv.name } : {}),
     };
 
+    // On a re-run, notes stay, but a verdict re-checked against the old report no longer applies.
+    let feedbackReset = {};
+    if (jobId) {
+      const prev = await db.from("jobs").select("feedback").eq("id", jobId).maybeSingle();
+      const fb = (prev.data as { feedback?: { rows?: unknown } | null } | null)?.feedback;
+      if (!prev.error && fb) feedbackReset = { feedback: { ...fb, reassessed: null } };
+    }
     const query = jobId
-      ? db.from("jobs").update({ ...row, draft_result: null }).eq("id", jobId).select().single()
+      ? db.from("jobs").update({ ...row, ...feedbackReset, draft_result: null }).eq("id", jobId).select().single()
       : db.from("jobs").insert(row).select().single();
     const { data, error } = await query;
     if (error) throw new HttpError(500, error.message);

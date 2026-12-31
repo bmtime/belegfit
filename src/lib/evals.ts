@@ -1,3 +1,4 @@
+import { reqKey } from "./grounding";
 import type { VerdictValue } from "./schemas";
 import type { Job, Run } from "./types";
 
@@ -7,10 +8,15 @@ export type GoldenLine = {
   ad: string;
   my_verdict: VerdictValue;
   my_reason: string | null;
+  /** Your status per requirement, where you gave one. */
+  my_rows?: { requirement: string; status: string; note: string }[];
 };
 
 export function toGoldenLine(j: Job): GoldenLine {
-  return { id: j.id, title: j.title, ad: j.ad, my_verdict: j.my_verdict as VerdictValue, my_reason: j.my_reason };
+  const my_rows = Object.values(j.feedback?.rows ?? {})
+    .filter((f) => f.status)
+    .map((f) => ({ requirement: f.req_text, status: f.status as string, note: f.comment }));
+  return { id: j.id, title: j.title, ad: j.ad, my_verdict: j.my_verdict as VerdictValue, my_reason: j.my_reason, ...(my_rows.length ? { my_rows } : {}) };
 }
 
 export function median(xs: number[]): number {
@@ -81,4 +87,23 @@ export function byModelFromRuns(jobs: Job[], runs: Run[]) {
       };
     })
     .sort((a, b) => b.runs - a.runs);
+}
+
+/** Requirement-level accuracy: rows where you said what the status should be. */
+export function rowAccuracy(jobs: Job[]) {
+  const wrong: { job: Job; requirement: string; agent: string; yours: string; note: string }[] = [];
+  let rated = 0;
+  for (const j of jobs) {
+    const rows = j.feedback?.rows ?? {};
+    const check = j.check_result;
+    if (!check) continue;
+    for (const q of check.extract.requirements) {
+      const f = rows[reqKey(q.text)];
+      if (!f?.status) continue;
+      rated++;
+      const agent = check.matches.find((m) => m.req_id === q.id)?.status ?? "missing";
+      if (agent !== f.status) wrong.push({ job: j, requirement: q.text, agent, yours: f.status, note: f.comment });
+    }
+  }
+  return { rated, agree: rated - wrong.length, wrong };
 }

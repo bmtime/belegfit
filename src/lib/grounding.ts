@@ -105,3 +105,8 @@ export function badLineRefs(cvLineNumbers: number[], refs: number[][]): number {
   const valid = new Set(cvLineNumbers);
   return refs.reduce((sum, r) => sum + (r.length === 0 ? 1 : r.filter((n) => !valid.has(n)).length), 0);
 }
+
+/** Stable key for a requirement, so notes survive re-runs that renumber requirements. */
+export function reqKey(text: string): string {
+  return normalize(text).slice(0, 120);
+}

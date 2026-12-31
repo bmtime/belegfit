@@ -1,7 +1,9 @@
 "use client";
 import { useState } from "react";
 import type { VerdictValue } from "@/lib/schemas";
+import { reqKey } from "@/lib/grounding";
 import { MIGRATION_HINT } from "@/lib/runs";
+import type { JobFeedback, MatchStatus, RowFeedback } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
 import { addDays, callApi, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 
@@ -9,10 +11,10 @@ const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
 
 export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Run[]; onChange: (j: Job) => void; onDeleted: () => void }) {
   const r = job.check_result;
-  const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare">("");
+  const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare" | "reassess">("");
   const [error, setError] = useState("");
 
-  async function run(kind: "rerun" | "draft" | "interview" | "compare", fn: () => Promise<{ job: Job }>) {
+  async function run(kind: "rerun" | "draft" | "interview" | "compare" | "reassess", fn: () => Promise<{ job: Job }>) {
     setBusy(kind);
     setError("");
     try {
@@ -28,6 +30,25 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const reqs = r.extract.requirements;
   const byId = new Map(r.matches.map((m) => [m.req_id, m]));
   const n = Math.max(reqs.length, 1);
+  const canNote = "feedback" in job;
+  const feedback: JobFeedback = job.feedback ?? { rows: {} };
+  const reRows = new Map((feedback.reassessed?.rows ?? []).map((x) => [x.req_id, x]));
+
+  async function saveNote(reqText: string, note: RowFeedback | null) {
+    const rows = { ...feedback.rows };
+    if (note) rows[reqKey(reqText)] = note;
+    else delete rows[reqKey(reqText)];
+    const next: JobFeedback = { ...feedback, rows };
+    try {
+      const saved = await updateJob(job.id, { feedback: next });
+      onChange(saved);
+      // "Let AI re-check" runs the re-check straight away, with all notes on this job.
+      if (note?.mode === "ai") run("reassess", () => callApi("/api/reassess", { jobId: job.id }));
+      else if (Object.keys(rows).length === 0) onChange(await updateJob(job.id, { feedback: { rows: {}, reassessed: null } }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   return (
     <>
@@ -116,6 +137,8 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
 
         <div className="main">
           <h2>Requirement by requirement</h2>
+          <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", () => callApi("/api/reassess", { jobId: job.id }))} />
+          {!canNote && <div className="muted small">To add notes on requirements, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}</div>}
           <div className="scroll">
             <table className="t stack">
               <thead>
@@ -137,7 +160,11 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                       </th>
                       <td data-l="Type">{q.type === "must" ? "Must" : "Nice"}</td>
                       <td data-l="Status">
-                        <span className={`chip ${m?.status ?? "missing"}`}>{m?.status ?? "missing"}</span>
+                        <StatusCell
+                          agent={(m?.status ?? "missing") as MatchStatus}
+                          note={canNote ? feedback.rows[reqKey(q.text)] ?? null : null}
+                          recheck={reRows.get(q.id) ?? null}
+                        />
                       </td>
                       <td data-l="Evidence" className="evidence">
                         {m?.quote && m.status !== "missing" ? (
@@ -149,6 +176,17 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                           <span className={m?.downgraded ? "" : "muted"} style={m?.downgraded ? { color: "var(--warn-ink)" } : undefined}>
                             {m?.note || "Nothing found."}
                           </span>
+                        )}
+                        {canNote && (
+                          <RowNote
+                            reqText={q.text}
+                            current={feedback.rows[reqKey(q.text)] ?? null}
+                            agentStatus={(m?.status ?? "missing") as MatchStatus}
+                            recheck={reRows.get(q.id) ?? null}
+                            rechecking={busy === "reassess"}
+                            disabled={!!busy}
+                            onSave={(note) => saveNote(q.text, note)}
+                          />
                         )}
                       </td>
                     </tr>
@@ -397,6 +435,188 @@ function InterviewPrep({ job, busy, disabled, onRun }: { job: Job; busy: boolean
           <div className="muted small">{r.trace.map((t) => `${t.step} ${(t.ms / 1000).toFixed(1)} s · ${t.model}`).join(" · ")}</div>
         </>
       )}
+    </div>
+  );
+}
+
+/** The status shown in a row: yours if you set it, the AI's re-check if you asked for one, else the first check's. */
+function StatusCell({ agent, note, recheck }: { agent: MatchStatus; note: RowFeedback | null; recheck: { status: MatchStatus } | null }) {
+  const now = note?.mode === "manual" && note.status ? note.status : note?.mode === "ai" && recheck ? recheck.status : agent;
+  const by = note?.mode === "manual" && note.status ? "you" : note?.mode === "ai" && recheck ? "AI re-check" : null;
+  if (!by || now === agent) {
+    return (
+      <>
+        <span className={`chip ${agent}`}>{agent}</span>
+        {by && <div className="muted small" style={{ marginTop: 4 }}>confirmed by {by}</div>}
+      </>
+    );
+  }
+  return (
+    <>
+      <span className={`chip ${now}`}>{now}</span>
+      <div className="muted small" style={{ marginTop: 4 }}>
+        was <s>{agent}</s> · by {by}
+      </div>
+    </>
+  );
+}
+
+function RowNote({
+  reqText,
+  current,
+  agentStatus,
+  recheck,
+  rechecking,
+  disabled,
+  onSave,
+}: {
+  reqText: string;
+  current: RowFeedback | null;
+  agentStatus: MatchStatus;
+  recheck: { status: MatchStatus; reason: string } | null;
+  rechecking: boolean;
+  disabled: boolean;
+  onSave: (note: RowFeedback | null) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [comment, setComment] = useState(current?.comment ?? "");
+  const [status, setStatus] = useState<MatchStatus | "">(current?.status ?? "");
+
+  if (editing) {
+    return (
+      <div className="note-box">
+        <label className="small">
+          Your note
+          <textarea
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            style={{ minHeight: 80, fontSize: 15 }}
+            placeholder="What the CV doesn't say, e.g. “My Intelligent Systems major was mostly machine learning and data mining.”"
+            autoFocus
+          />
+        </label>
+        <label className="small">
+          You&apos;d rate it <span className="muted" style={{ fontWeight: 400 }}>(needed for &ldquo;Set it myself&rdquo;)</span>
+          <select value={status} onChange={(e) => setStatus(e.target.value as MatchStatus | "")}>
+            <option value="">No opinion</option>
+            <option value="matched">matched</option>
+            <option value="partial">partial</option>
+            <option value="missing">missing</option>
+          </select>
+        </label>
+        <div className="btns">
+          <button
+            className="btn primary"
+            disabled={!comment.trim()}
+            title="The AI looks at your note and decides the status, and updates the overall verdict."
+            onClick={() => {
+              setEditing(false);
+              onSave({ req_text: reqText, comment: comment.trim(), status: status || null, mode: "ai", at: new Date().toISOString() });
+            }}
+          >
+            Let AI re-check
+          </button>
+          <button
+            className="btn"
+            disabled={!status}
+            title="Your rating is used as it is. No AI call."
+            onClick={() => {
+              setEditing(false);
+              onSave({ req_text: reqText, comment: comment.trim(), status: status || null, mode: "manual", at: new Date().toISOString() });
+            }}
+          >
+            Set it myself
+          </button>
+          <button className="btn" onClick={() => { setEditing(false); setComment(current?.comment ?? ""); setStatus(current?.status ?? ""); }}>
+            Cancel
+          </button>
+          {current && (
+            <button className="btn" onClick={() => { setEditing(false); setComment(""); setStatus(""); onSave(null); }}>
+              Remove note
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!current) {
+    return (
+      <div style={{ marginTop: 6 }}>
+        <button className="linkish small" disabled={disabled} onClick={() => setEditing(true)}>
+          + Add a note
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="note-box">
+      <div className="small">
+        <b>Your note:</b> {current.comment || <span className="muted">no comment</span>}
+        {current.status && current.status !== agentStatus && (
+          <>
+            {" "}· you&apos;d rate it <span className={`chip ${current.status}`}>{current.status}</span>
+          </>
+        )}
+      </div>
+      <div className="small">
+        {current.mode === "manual" ? (
+          <span className="muted">Set by you, no AI re-check.</span>
+        ) : rechecking ? (
+          <span className="muted">AI is re-checking…</span>
+        ) : recheck ? (
+          <>
+            <b>AI re-check:</b> <span className={`chip ${recheck.status}`}>{recheck.status}</span> {recheck.reason}
+          </>
+        ) : null}
+      </div>
+      <button className="linkish small" disabled={disabled} onClick={() => setEditing(true)}>
+        Edit note
+      </button>
+    </div>
+  );
+}
+
+function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: () => void }) {
+  const fb = job.feedback;
+  const r = fb?.reassessed;
+  const notes = Object.values(fb?.rows ?? {});
+  if (notes.length === 0) return null;
+  const first = job.check_result!.verdict.verdict;
+  // Notes on rows the CV didn't fully cover are things worth adding to the CV.
+  const statusByKey = new Map(job.check_result!.extract.requirements.map((q) => [reqKey(q.text), job.check_result!.matches.find((m) => m.req_id === q.id)?.status]));
+  const toAdd = notes.filter((n) => n.comment && statusByKey.get(reqKey(n.req_text)) !== "matched");
+  return (
+    <div className="card" style={{ borderColor: "#c9d6ff", background: "var(--accent-bg)" }}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <b>With your {notes.length} note{notes.length > 1 ? "s" : ""}</b>
+        <button className="btn" onClick={onRetry} disabled={busy}>
+          {busy ? "Re-checking…" : "Re-check again"}
+        </button>
+      </div>
+      {busy && !r && <div className="muted">The AI is re-checking with your notes…</div>}
+      {r && (
+        <>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+            <span className={`verdict v-${r.verdict.verdict}`} style={{ fontSize: 30, lineHeight: "34px" }}>{r.verdict.verdict}</span>
+            <span className="muted small">{r.verdict.verdict === first ? `same as before (${first})` : `was ${first} before your notes`}</span>
+          </div>
+          <p style={{ margin: 0 }}>{r.verdict.summary}</p>
+          {r.verdict.dont_claim.length > 0 && (
+            <ul className="tight small">{r.verdict.dont_claim.map((x, i) => <li key={i}>{x}</li>)}</ul>
+          )}
+        </>
+      )}
+      {toAdd.length > 0 && (
+        <div className="small" style={{ borderTop: "1px solid #c9d6ff", paddingTop: 10 }}>
+          <b>Worth adding to your CV:</b> employers can&apos;t see your notes, only your CV. Consider a line covering:
+          <ul className="tight" style={{ marginTop: 4 }}>
+            {toAdd.map((n) => <li key={n.req_text}>{n.comment}</li>)}
+          </ul>
+        </div>
+      )}
+      <div className="muted small">The agent&apos;s first verdict stays as it was, so Evals still measures it fairly.</div>
     </div>
   );
 }

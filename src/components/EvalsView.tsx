@@ -1,11 +1,12 @@
 "use client";
-import { byModelFromRuns, summarize, toGoldenLine } from "@/lib/evals";
+import { byModelFromRuns, rowAccuracy, summarize, toGoldenLine } from "@/lib/evals";
 import { MIGRATION_HINT } from "@/lib/runs";
 import type { Job, Run } from "@/lib/types";
 
 export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs: Run[]; migrated: boolean; onOpen: (id: string) => void }) {
   const s = summarize(jobs);
   const models = byModelFromRuns(jobs, runs);
+  const rows = rowAccuracy(jobs);
   const judged = jobs.filter((j) => j.my_verdict && j.agent_verdict);
   const disagreements = judged.filter((j) => j.my_verdict !== j.agent_verdict);
 
@@ -35,6 +36,11 @@ export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs:
       <div className="kpis">
         <Kpi label="Agrees with your verdict" value={s.judged ? `${s.agree} / ${s.judged}` : "—"} sub={s.judged ? `${Math.round((s.agree / s.judged) * 100)}%` : "save some verdicts first"} />
         <Kpi label="Simple rule agrees" value={s.judged ? `${s.ruleAgree} / ${s.judged}` : "—"} sub="the model should beat this" />
+        <Kpi
+          label="Requirement matching right"
+          value={rows.rated ? `${rows.agree} / ${rows.rated}` : "—"}
+          sub={rows.rated ? "rows where you gave a status" : "rate rows with a note on a report"}
+        />
         <Kpi label="Made-up evidence caught" value={`${s.downgraded}`} sub={`of ${s.claims} claimed matches`} />
         <Kpi label="Median check time" value={s.medianSec ? `${s.medianSec.toFixed(1)} s` : "—"} sub={`${jobs.length} checks`} />
       </div>
@@ -75,6 +81,38 @@ export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs:
           </>
         )}
       </div>
+
+      {rows.wrong.length > 0 && (
+        <div className="main" style={{ flex: "none" }}>
+          <h2>Requirements the agent rated differently from you</h2>
+          <div className="scroll">
+            <table className="t stack">
+              <thead>
+                <tr>
+                  <th scope="col" style={{ width: "36%" }}>Requirement</th>
+                  <th scope="col" style={{ width: "12%" }}>Agent</th>
+                  <th scope="col" style={{ width: "12%" }}>You</th>
+                  <th scope="col" style={{ width: "40%" }}>Your note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.wrong.map((w, i) => (
+                  <tr key={i} className="click" onClick={() => onOpen(w.job.id)}>
+                    <th scope="row">
+                      {w.requirement}
+                      <div className="muted small">{w.job.title || "Untitled role"}</div>
+                    </th>
+                    <td data-l="Agent"><span className={`chip ${w.agent}`}>{w.agent}</span></td>
+                    <td data-l="You"><span className={`chip ${w.yours}`}>{w.yours}</span></td>
+                    <td data-l="Note">{w.note || <span className="muted">—</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>These are the best cases to improve the matching prompt with: each one is a labelled example.</p>
+        </div>
+      )}
 
       <div className="main" style={{ flex: "none" }}>
         <h2>Where the agent disagreed with you</h2>

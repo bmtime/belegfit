@@ -94,7 +94,7 @@ function mockMatch(reqJson: string, cv: string) {
 }
 
 function mockVerdict(evidence: string) {
-  const e = JSON.parse(evidence || "{}") as { rule_verdict?: string };
+  const e = JSON.parse(evidence || "{}") as { rule_verdict?: string; candidate_notes?: { req_id: string; status_candidate_says: string | null }[] };
   const v = e.rule_verdict === "apply" || e.rule_verdict === "skip" ? e.rule_verdict : "stretch";
   return {
     verdict: v,
@@ -104,6 +104,7 @@ function mockVerdict(evidence: string) {
     gaps: [],
     dont_claim: [],
     questions_to_ask: [],
+    rows: (e.candidate_notes ?? []).map((n) => ({ req_id: n.req_id, status: n.status_candidate_says ?? "partial", reason: "Mock: took your note at face value." })),
   };
 }
 

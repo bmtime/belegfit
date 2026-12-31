@@ -1,17 +1,19 @@
 import { askJson, type Llm } from "./llm";
-import { badLineRefs, countMatches, cvForPrompt, groundMatches, numberCv, ruleVerdict } from "./grounding";
-import { draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, verdictPrompt } from "./prompts";
+import { badLineRefs, countMatches, cvForPrompt, groundMatches, numberCv, reqKey, ruleVerdict } from "./grounding";
+import { draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
 import {
   Draft,
   Extract,
   FactCheck,
   Interview,
   Matches,
+  Reassess,
   Verdict,
   type CheckResult,
   type DraftResult,
   type GroundedMatch,
   type InterviewResult,
+  type JobFeedback,
   type TraceStep,
 } from "./schemas";
 
@@ -141,6 +143,48 @@ export async function runInterview(llm: Llm, cvText: string, check: CheckResult)
     ),
     trace: [{ step: "interview", ms: r.ms, model: r.model, retried: r.retried }],
     prompt_version: PROMPT_VERSION,
+  };
+}
+
+/** The verdict again, with the candidate's notes on requirements. One model call. */
+export async function runReassess(llm: Llm, check: CheckResult, feedback: JobFeedback) {
+  const notes = check.extract.requirements
+    .map((r) => ({ r, f: feedback.rows[reqKey(r.text)] }))
+    .filter((x) => x.f && (x.f.comment.trim() || x.f.status))
+    .map(({ r, f }) => ({
+      req_id: r.id,
+      requirement: r.text,
+      note: f!.comment.trim(),
+      status_candidate_says: f!.status,
+      // A status the candidate set themselves is final for that row.
+      fixed_by_candidate: f!.mode === "manual",
+    }));
+  if (notes.length === 0) throw new Error("Add a note to at least one requirement first.");
+  const r = await askJson(
+    llm,
+    {
+      task: "verdict",
+      system: reassessPrompt.system,
+      user: reassessPrompt.user(
+        JSON.stringify({
+          job: jobSummary(check.extract),
+          evidence: evidenceList(check.extract.requirements, check.matches),
+          candidate_notes: notes,
+          rule_verdict: check.rule_verdict,
+        }),
+      ),
+    },
+    Reassess,
+  );
+  const { rows, ...verdict } = r.data;
+  const noted = new Set(notes.map((n) => n.req_id));
+  return {
+    verdict,
+    rows: rows.filter((x) => noted.has(x.req_id)),
+    at: new Date().toISOString(),
+    model: r.model,
+    prompt_version: PROMPT_VERSION,
+    ms: r.ms,
   };
 }
 

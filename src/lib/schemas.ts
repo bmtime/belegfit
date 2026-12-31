@@ -119,3 +119,31 @@ export type CvComparison = {
   }[];
   error?: string;
 };
+
+export type MatchStatus = "matched" | "partial" | "missing";
+
+/** Your note on one requirement. Keyed by the requirement's text, so it survives a re-run. */
+export type RowFeedback = {
+  req_text: string;
+  comment: string;
+  status: MatchStatus | null;
+  /** "ai": the AI re-checks with the note. "manual": your status is used as it is. */
+  mode?: "ai" | "manual";
+  at: string;
+};
+
+export type JobFeedback = {
+  rows: Record<string, RowFeedback>;
+  /** A second verdict that takes your notes into account. The agent's own verdict is kept for evals. */
+  reassessed?: {
+    verdict: Verdict;
+    rows: { req_id: string; status: MatchStatus; reason: string }[];
+    at: string;
+    model: string;
+    prompt_version: string;
+  } | null;
+};
+
+export const Reassess = Verdict.extend({
+  rows: z.array(z.object({ req_id: z.string(), status: z.enum(["matched", "partial", "missing"]), reason: z.string() })),
+});
