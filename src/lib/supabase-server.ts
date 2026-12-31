@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { supabaseUrl } from "./supabase-url";
 
 export class HttpError extends Error {
   constructor(
@@ -21,7 +22,7 @@ export async function userClient(req: Request): Promise<{ db: SupabaseClient; us
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) throw new HttpError(401, "Not signed in.");
 
-  const db = createClient(url, key, {
+  const db = createClient(supabaseUrl(url), key.trim(), {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { Authorization: `Bearer ${token}` } },
   });

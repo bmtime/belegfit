@@ -87,3 +87,14 @@ describe("parseJsonLoose", () => {
     expect(parseJsonLoose('Here you go: {"a":2} hope that helps')).toEqual({ a: 2 });
   });
 });
+
+import { supabaseUrl } from "../src/lib/supabase-url";
+describe("supabaseUrl", () => {
+  it("strips paths and slashes, and adds https", () => {
+    expect(supabaseUrl("https://abcd.supabase.co/rest/v1/")).toBe("https://abcd.supabase.co");
+    expect(supabaseUrl(" abcd.supabase.co ")).toBe("https://abcd.supabase.co");
+  });
+  it("rejects the dashboard address", () => {
+    expect(() => supabaseUrl("https://supabase.com/dashboard/project/abcd")).toThrow(/dashboard/);
+  });
+});
