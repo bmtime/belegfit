@@ -36,17 +36,10 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
           <div className="muted small">
             Checked {fmtDate(job.created_at)}
             {job.cv_name ? <> against <b>{job.cv_name}</b></> : null} · {job.model} · prompts {job.prompt_version}
-            {job.url && (
-              <>
-                {" · "}
-                <a href={job.url.startsWith("http") ? job.url : undefined} target="_blank" rel="noreferrer">
-                  original ad
-                </a>
-              </>
-            )}
           </div>
           <h1>{r.extract.title || "Untitled role"}</h1>
           <div className="muted">{[r.extract.company, r.extract.location, r.extract.seniority].filter(Boolean).join(" · ")}</div>
+          <AdLink job={job} onChange={onChange} />
         </div>
         <div className="btns">
           <button className="btn" disabled={!!busy} onClick={() => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id }))}>
@@ -188,6 +181,56 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         </div>
       </div>
     </>
+  );
+}
+
+function AdLink({ job, onChange }: { job: Job; onChange: (j: Job) => void }) {
+  const [editing, setEditing] = useState(!job.url);
+  const [value, setValue] = useState(job.url ?? "");
+  const [msg, setMsg] = useState("");
+  const safe = job.url && /^https?:\/\//i.test(job.url) ? job.url : null;
+
+  async function save() {
+    const v = value.trim();
+    if (v && !/^https?:\/\/[^\s]+\.[^\s]+/i.test(v)) return setMsg("Paste a full link starting with https://");
+    try {
+      onChange(await updateJob(job.id, { url: v || null }));
+      setEditing(!v);
+      setMsg("");
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  }
+
+  if (!editing && safe) {
+    return (
+      <div className="btns" style={{ alignItems: "center", marginTop: 8 }}>
+        <a className="btn primary" href={safe} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }}>
+          Open ad to apply ↗
+        </a>
+        <button className="btn" onClick={() => setEditing(true)}>
+          Change link
+        </button>
+        <span className="muted small" style={{ overflowWrap: "anywhere" }}>{new URL(safe).hostname}</span>
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8, maxWidth: 640 }}>
+      {!job.url && <div className="small" style={{ color: "var(--warn-ink)" }}>No link saved for this ad. Add it so you can find it again to apply.</div>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <input type="url" value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://… link to the job ad" style={{ flex: 1 }} aria-label="Link to the job ad" />
+        <button className="btn primary" style={{ flex: "none" }} onClick={save}>
+          Save link
+        </button>
+        {job.url && (
+          <button className="btn" style={{ flex: "none" }} onClick={() => { setValue(job.url ?? ""); setEditing(false); setMsg(""); }}>
+            Cancel
+          </button>
+        )}
+      </div>
+      {msg && <div className="small" style={{ color: "var(--warn-ink)" }}>{msg}</div>}
+    </div>
   );
 }
 

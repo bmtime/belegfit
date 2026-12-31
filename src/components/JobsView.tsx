@@ -87,6 +87,15 @@ export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) =
                       {j.title || "Untitled role"}
                     </button>
                     <div className="muted small">{[j.company, j.location].filter(Boolean).join(" · ")}</div>
+                    <div className="small" style={{ marginTop: 2 }}>
+                      {j.url && /^https?:\/\//i.test(j.url) ? (
+                        <a href={j.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+                          Open ad ↗
+                        </a>
+                      ) : (
+                        <span style={{ color: "var(--warn-ink)" }}>No link saved</span>
+                      )}
+                    </div>
                   </th>
                   <td data-l="Agent">{j.agent_verdict ? <span className={`chip ${j.agent_verdict}`}>{j.agent_verdict}</span> : "—"}</td>
                   <td data-l="You">{j.my_verdict ? <span className={`chip ${j.my_verdict}`}>{j.my_verdict}</span> : <span className="muted">not yet</span>}</td>

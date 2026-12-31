@@ -82,10 +82,12 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
   }
 
   async function check() {
+    const link = url.trim() || findUrl(ad) || "";
+    if (!link && !window.confirm("No link to the ad. Without it you may not find the ad again to apply. Check anyway? You can add the link on the report later.")) return;
     setBusy("check");
     setError("");
     try {
-      const { job } = await callApi("/api/check", { ad, url: url || undefined, cvId: cvId || undefined });
+      const { job } = await callApi("/api/check", { ad, url: link || undefined, cvId: cvId || undefined });
       setAd("");
       setUrl("");
       setNote("");
@@ -112,7 +114,7 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
           </button>
         </div>
         <label>
-          Link to the ad
+          Link to the ad <span className="muted small" style={{ fontWeight: 400 }}>(keep it, to find the ad again when you apply)</span>
           <div style={{ display: "flex", gap: 8 }}>
             <input id="url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" style={{ flex: 1 }} />
             <button className="btn" style={{ flex: "none" }} disabled={!!busy || !/^https?:\/\/.+\..+/.test(url)} onClick={(e) => { e.preventDefault(); readLink(url); }}>
