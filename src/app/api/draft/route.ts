@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getLlm } from "@/lib/llm";
 import { runDraft } from "@/lib/pipeline";
 import type { CheckResult } from "@/lib/schemas";
+import { saveRun } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
@@ -26,9 +27,11 @@ export async function POST(req: Request) {
     if (jobErr || !job?.check_result) throw new HttpError(404, "Job not found, or not checked yet.");
     if (!cvRow?.text) throw new HttpError(400, "Add your CV first.");
 
-    const result = await runDraft(getLlm(), cvRow.text, job.check_result as CheckResult, language);
+    const llm = getLlm();
+    const result = await runDraft(llm, cvRow.text, job.check_result as CheckResult, language);
     const { data, error } = await db.from("jobs").update({ draft_result: result }).eq("id", jobId).select().single();
     if (error) throw new HttpError(500, error.message);
+    await saveRun(db, { job_id: jobId, kind: "draft", model: llm.name, prompt_version: result.prompt_version, trace: result.trace, result });
     return Response.json({ job: data });
   } catch (e) {
     return errorResponse(e);

@@ -1,6 +1,7 @@
 "use client";
 import { supabase } from "@/lib/supabase-client";
-import type { Job } from "@/lib/types";
+import { friendlyDbError, isMissingSchema } from "@/lib/runs";
+import type { Job, Run } from "@/lib/types";
 
 /** Calls one of our API routes as the signed-in user. */
 export async function callApi(path: string, body: unknown): Promise<{ job: Job }> {
@@ -25,7 +26,7 @@ export async function loadJobs(): Promise<Job[]> {
 
 export async function updateJob(id: string, patch: Partial<Job>): Promise<Job> {
   const { data, error } = await supabase().from("jobs").update(patch).eq("id", id).select().single();
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(friendlyDbError(error.message));
   return data as Job;
 }
 
@@ -38,3 +39,34 @@ export const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 export const totalMs = (steps?: { ms: number }[]) => (steps ?? []).reduce((s, t) => s + t.ms, 0);
+
+/** All runs, newest first. Empty before migration 002. */
+export async function loadRuns(): Promise<{ runs: Run[]; migrated: boolean }> {
+  const { data, error } = await supabase()
+    .from("runs")
+    .select("id, job_id, created_at, kind, model, prompt_version, agent_verdict, total_ms")
+    .order("created_at", { ascending: false })
+    .limit(2000);
+  if (error) {
+    if (isMissingSchema(error.message)) return { runs: [], migrated: false };
+    throw new Error(error.message);
+  }
+  return { runs: (data ?? []) as Run[], migrated: true };
+}
+
+/** Today as YYYY-MM-DD in local time. */
+export function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function addDays(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const t = new Date(y, m - 1, d + days);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+}
+
+export const fmtDay = (ymd: string) => {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+};

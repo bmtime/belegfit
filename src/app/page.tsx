@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase-client";
-import type { Job } from "@/lib/types";
-import { loadJobs } from "@/components/api";
+import type { Job, Run } from "@/lib/types";
+import { loadJobs, loadRuns } from "@/components/api";
 import { CheckView } from "@/components/CheckView";
 import { CvView } from "@/components/CvView";
 import { EvalsView } from "@/components/EvalsView";
@@ -23,6 +23,8 @@ export default function Home() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [view, setView] = useState<View>("check");
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [migrated, setMigrated] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -40,13 +42,24 @@ export default function Home() {
     return () => data.subscription.unsubscribe();
   }, []);
 
+  const refreshRuns = useCallback(async () => {
+    try {
+      const r = await loadRuns();
+      setRuns(r.runs);
+      setMigrated(r.migrated);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       setJobs(await loadJobs());
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+    refreshRuns();
+  }, [refreshRuns]);
 
   useEffect(() => {
     if (session) refresh();
@@ -57,7 +70,10 @@ export default function Home() {
     setView("job");
     window.scrollTo(0, 0);
   };
-  const upsertJob = (j: Job) => setJobs((js) => (js.some((x) => x.id === j.id) ? js.map((x) => (x.id === j.id ? j : x)) : [j, ...js]));
+  const upsertJob = (j: Job) => {
+    setJobs((js) => (js.some((x) => x.id === j.id) ? js.map((x) => (x.id === j.id ? j : x)) : [j, ...js]));
+    refreshRuns();
+  };
 
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (error && !session) return <div className="center"><div className="error">{error}</div></div>;
@@ -91,13 +107,14 @@ export default function Home() {
           />
         )}
         {view === "jobs" && <JobsView jobs={jobs} onOpen={open} />}
-        {view === "evals" && <EvalsView jobs={jobs} onOpen={open} />}
+        {view === "evals" && <EvalsView jobs={jobs} runs={runs} migrated={migrated} onOpen={open} />}
         {view === "cv" && <CvView onSaved={() => undefined} />}
         {view === "job" &&
           (job ? (
             <JobView
               key={job.id}
               job={job}
+              runs={runs.filter((r) => r.job_id === job.id)}
               onChange={upsertJob}
               onDeleted={() => {
                 setJobs((js) => js.filter((x) => x.id !== job.id));

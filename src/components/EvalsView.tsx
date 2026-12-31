@@ -1,9 +1,11 @@
 "use client";
-import { summarize, toGoldenLine } from "@/lib/evals";
-import type { Job } from "@/lib/types";
+import { byModelFromRuns, summarize, toGoldenLine } from "@/lib/evals";
+import { MIGRATION_HINT } from "@/lib/runs";
+import type { Job, Run } from "@/lib/types";
 
-export function EvalsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
+export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs: Run[]; migrated: boolean; onOpen: (id: string) => void }) {
   const s = summarize(jobs);
+  const models = byModelFromRuns(jobs, runs);
   const judged = jobs.filter((j) => j.my_verdict && j.agent_verdict);
   const disagreements = judged.filter((j) => j.my_verdict !== j.agent_verdict);
 
@@ -37,38 +39,42 @@ export function EvalsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) 
         <Kpi label="Median check time" value={s.medianSec ? `${s.medianSec.toFixed(1)} s` : "—"} sub={`${jobs.length} checks`} />
       </div>
 
-      {s.byModel.length > 0 && (
-        <div className="main" style={{ flex: "none" }}>
-          <h2>By model and prompt version</h2>
-          <div className="scroll">
-            <table className="t">
-              <thead>
-                <tr>
-                  <th scope="col" style={{ width: "40%" }}>Model · prompts</th>
-                  <th scope="col" style={{ width: "20%" }}>Agreement</th>
-                  <th scope="col" style={{ width: "20%" }}>Evidence rejected</th>
-                  <th scope="col" style={{ width: "20%" }}>Median time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {s.byModel.map((m) => (
-                  <tr key={m.key}>
-                    <th scope="row">{m.key}</th>
-                    <td>{m.judged ? `${m.agree} / ${m.judged}` : "—"}</td>
-                    <td>
-                      {m.downgraded} of {m.claims}
-                    </td>
-                    <td>{m.medianSec.toFixed(1)} s</td>
+      <div className="main" style={{ flex: "none" }}>
+        <h2>By model and prompt version</h2>
+        {!migrated ? (
+          <div className="card muted small">{MIGRATION_HINT}</div>
+        ) : models.length === 0 ? (
+          <div className="card muted">No runs saved yet. Every check from now on is kept here, re-runs included.</div>
+        ) : (
+          <>
+            <div className="scroll">
+              <table className="t stack">
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ width: "40%" }}>Model · prompts</th>
+                    <th scope="col" style={{ width: "15%" }}>Checks</th>
+                    <th scope="col" style={{ width: "25%" }}>Agrees with you</th>
+                    <th scope="col" style={{ width: "20%" }}>Median time</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="muted small" style={{ margin: 0 }}>
-            Re-running a job replaces its result, so to compare models fairly use the eval script in the repo.
-          </p>
-        </div>
-      )}
+                </thead>
+                <tbody>
+                  {models.map((m) => (
+                    <tr key={m.key}>
+                      <th scope="row">{m.key}</th>
+                      <td data-l="Checks">{m.runs}</td>
+                      <td data-l="Agrees">{m.judged ? `${m.agree} / ${m.judged} (${Math.round((m.agree / m.judged) * 100)}%)` : "—"}</td>
+                      <td data-l="Median">{m.medianSec ? `${m.medianSec.toFixed(1)} s` : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted small" style={{ margin: 0 }}>
+              To compare a new model or prompt fairly, re-run the same jobs with it, or use <code>npm run eval</code> on your exported test set.
+            </p>
+          </>
+        )}
+      </div>
 
       <div className="main" style={{ flex: "none" }}>
         <h2>Where the agent disagreed with you</h2>
@@ -76,7 +82,7 @@ export function EvalsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) 
           <div className="card muted">No disagreements yet.</div>
         ) : (
           <div className="scroll">
-            <table className="t">
+            <table className="t stack">
               <thead>
                 <tr>
                   <th scope="col" style={{ width: "34%" }}>Job</th>
@@ -89,13 +95,13 @@ export function EvalsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) 
                 {disagreements.map((j) => (
                   <tr key={j.id} className="click" onClick={() => onOpen(j.id)}>
                     <th scope="row">{j.title || "Untitled role"}</th>
-                    <td>
+                    <td data-l="You">
                       <span className={`chip ${j.my_verdict}`}>{j.my_verdict}</span>
                     </td>
-                    <td>
+                    <td data-l="Agent">
                       <span className={`chip ${j.agent_verdict}`}>{j.agent_verdict}</span>
                     </td>
-                    <td>{j.my_reason || <span className="muted">—</span>}</td>
+                    <td data-l="Your reason">{j.my_reason || <span className="muted">—</span>}</td>
                   </tr>
                 ))}
               </tbody>

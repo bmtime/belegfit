@@ -1,17 +1,18 @@
 "use client";
 import { useState } from "react";
 import type { VerdictValue } from "@/lib/schemas";
-import { STATUSES, type Job } from "@/lib/types";
-import { callApi, deleteJob, fmtDate, totalMs, updateJob } from "./api";
+import { MIGRATION_HINT } from "@/lib/runs";
+import { STATUSES, type Job, type Run } from "@/lib/types";
+import { addDays, callApi, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 
 const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
 
-export function JobView({ job, onChange, onDeleted }: { job: Job; onChange: (j: Job) => void; onDeleted: () => void }) {
+export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Run[]; onChange: (j: Job) => void; onDeleted: () => void }) {
   const r = job.check_result;
-  const [busy, setBusy] = useState<"" | "rerun" | "draft">("");
+  const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview">("");
   const [error, setError] = useState("");
 
-  async function run(kind: "rerun" | "draft", fn: () => Promise<{ job: Job }>) {
+  async function run(kind: "rerun" | "draft" | "interview", fn: () => Promise<{ job: Job }>) {
     setBusy(kind);
     setError("");
     try {
@@ -122,7 +123,7 @@ export function JobView({ job, onChange, onDeleted }: { job: Job; onChange: (j: 
         <div className="main">
           <h2>Requirement by requirement</h2>
           <div className="scroll">
-            <table className="t">
+            <table className="t stack">
               <thead>
                 <tr>
                   <th scope="col" style={{ width: "32%" }}>Requirement</th>
@@ -140,11 +141,11 @@ export function JobView({ job, onChange, onDeleted }: { job: Job; onChange: (j: 
                         {q.text}
                         {q.level ? <span className="muted"> ({q.level})</span> : null}
                       </th>
-                      <td>{q.type === "must" ? "Must" : "Nice"}</td>
-                      <td>
+                      <td data-l="Type">{q.type === "must" ? "Must" : "Nice"}</td>
+                      <td data-l="Status">
                         <span className={`chip ${m?.status ?? "missing"}`}>{m?.status ?? "missing"}</span>
                       </td>
-                      <td>
+                      <td data-l="Evidence" className="evidence">
                         {m?.quote && m.status !== "missing" ? (
                           <>
                             &ldquo;{m.quote}&rdquo; <span className="muted">(line {m.cv_lines.join(", ")})</span>
@@ -165,6 +166,10 @@ export function JobView({ job, onChange, onDeleted }: { job: Job; onChange: (j: 
 
           <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", () => callApi("/api/draft", { jobId: job.id, language }))} />
 
+          <InterviewPrep job={job} busy={busy === "interview"} disabled={!!busy} onRun={() => run("interview", () => callApi("/api/interview", { jobId: job.id }))} />
+
+          <History runs={runs} />
+
           <details className="card">
             <summary style={{ cursor: "pointer", fontWeight: 500 }}>Original job ad</summary>
             <div className="letter small">{job.ad}</div>
@@ -179,6 +184,7 @@ function MyVerdict({ job, onChange }: { job: Job; onChange: (j: Job) => void }) 
   const [verdict, setVerdict] = useState<VerdictValue | null>(job.my_verdict);
   const [reason, setReason] = useState(job.my_reason ?? "");
   const [msg, setMsg] = useState("");
+  const migrated = "applied_at" in job;
 
   async function save(patch: Partial<Job>) {
     setMsg("Saving…");
@@ -190,11 +196,23 @@ function MyVerdict({ job, onChange }: { job: Job; onChange: (j: Job) => void }) 
     }
   }
 
+  function setStatus(status: Job["status"]) {
+    const patch: Partial<Job> = { status };
+    // Moving to "applied" starts the follow-up clock, unless dates are set already.
+    if (migrated && status === "applied") {
+      const applied = job.applied_at ?? today();
+      patch.applied_at = applied;
+      patch.follow_up_at = job.follow_up_at ?? addDays(applied, 7);
+    }
+    if (migrated && (status === "rejected" || status === "offer" || status === "skipped")) patch.follow_up_at = null;
+    save(patch);
+  }
+
   return (
     <div className="card">
       <b>Your verdict</b>
       <div className="muted small">Decide before reading too much of the agent&apos;s view. This becomes your test set.</div>
-      <div className="btns" role="radiogroup" aria-label="Your verdict">
+      <div className="btns seg" role="radiogroup" aria-label="Your verdict">
         {VERDICTS.map((v) => (
           <button
             key={v}
@@ -212,23 +230,153 @@ function MyVerdict({ job, onChange }: { job: Job; onChange: (j: Job) => void }) 
         Why, in one line
         <input id={`reason-${job.id}`} type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
-      <label>
-        Status
-        <select value={job.status} onChange={(e) => save({ status: e.target.value as Job["status"] })}>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-      </label>
       <div className="btns" style={{ alignItems: "center" }}>
         <button className="btn primary" disabled={!verdict} onClick={() => save({ my_verdict: verdict, my_reason: reason || null })}>
           Save verdict
         </button>
-        <span className="muted small">{msg}</span>
       </div>
+
+      <div style={{ borderTop: "1px solid var(--line2)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+        <b>Tracking</b>
+        <label>
+          Status
+          <select value={job.status} onChange={(e) => setStatus(e.target.value as Job["status"])}>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        {migrated ? (
+          <>
+            <div className="row" style={{ gap: 12 }}>
+              <label style={{ flex: "1 1 140px" }}>
+                Applied on
+                <input type="date" value={job.applied_at ?? ""} onChange={(e) => save({ applied_at: e.target.value || null })} />
+              </label>
+              <label style={{ flex: "1 1 140px" }}>
+                Follow up on
+                <input type="date" value={job.follow_up_at ?? ""} onChange={(e) => save({ follow_up_at: e.target.value || null })} />
+              </label>
+            </div>
+            <Notes job={job} onSave={(notes) => save({ notes })} />
+          </>
+        ) : (
+          <div className="muted small">{MIGRATION_HINT}</div>
+        )}
+      </div>
+      {msg && <span className="muted small">{msg}</span>}
     </div>
+  );
+}
+
+function Notes({ job, onSave }: { job: Job; onSave: (notes: string | null) => void }) {
+  const [notes, setNotes] = useState(job.notes ?? "");
+  return (
+    <label>
+      Notes
+      <textarea
+        id={`notes-${job.id}`}
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        onBlur={() => notes !== (job.notes ?? "") && onSave(notes || null)}
+        style={{ minHeight: 90 }}
+        placeholder="Recruiter name, salary range, who referred you…"
+      />
+    </label>
+  );
+}
+
+function InterviewPrep({ job, busy, disabled, onRun }: { job: Job; busy: boolean; disabled: boolean; onRun: () => void }) {
+  const r = job.interview_result;
+  const [open, setOpen] = useState<number | null>(0);
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <h2>Interview prep</h2>
+        <button className="btn primary" disabled={disabled} onClick={onRun}>
+          {busy ? "Preparing…" : r ? "Prepare again" : "Prepare for interview"}
+        </button>
+      </div>
+      {!r && <p className="muted" style={{ margin: 0 }}>Likely questions for this role, answers built from your CV, the gaps they&apos;ll probe, and questions to ask them.</p>}
+      {r && (
+        <>
+          {r.bad_line_refs > 0 && (
+            <div className="panel-warn small">{r.bad_line_refs} answer reference(s) point to CV lines that don&apos;t exist. Treat those answers with care.</div>
+          )}
+          <b>Likely questions</b>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {r.interview.questions.map((q, i) => (
+              <div key={i} style={{ border: "1px solid var(--line2)", borderRadius: 10 }}>
+                <button
+                  onClick={() => setOpen(open === i ? null : i)}
+                  aria-expanded={open === i}
+                  style={{ all: "unset", cursor: "pointer", display: "block", width: "100%", boxSizing: "border-box", padding: "12px 14px", fontWeight: 600 }}
+                >
+                  {q.question}
+                </button>
+                {open === i && (
+                  <div style={{ padding: "0 14px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div className="muted small">{q.why}</div>
+                    <ul className="tight">{q.answer_outline.map((a, j) => <li key={j}>{a}</li>)}</ul>
+                    <div className="muted small">{q.cv_lines.length ? `From CV line ${q.cv_lines.join(", ")}` : "No direct CV evidence"}</div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {r.interview.weak_spots.length > 0 && (
+            <div className="panel-warn">
+              <b>They will probe</b>
+              <ul className="tight small">
+                {r.interview.weak_spots.map((w, i) => (
+                  <li key={i}>
+                    <b>{w.topic}:</b> {w.how_to_answer}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <b>Ask them</b>
+          <ul className="tight">{r.interview.ask_them.map((a, i) => <li key={i}>{a}</li>)}</ul>
+          <div className="muted small">{r.trace.map((t) => `${t.step} ${(t.ms / 1000).toFixed(1)} s · ${t.model}`).join(" · ")}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function History({ runs }: { runs: Run[] }) {
+  if (runs.length === 0) return null;
+  return (
+    <details className="card">
+      <summary style={{ cursor: "pointer", fontWeight: 500 }}>Run history ({runs.length})</summary>
+      <div className="scroll">
+        <table className="t stack">
+          <thead>
+            <tr>
+              <th scope="col" style={{ width: "26%" }}>When</th>
+              <th scope="col" style={{ width: "16%" }}>Step</th>
+              <th scope="col" style={{ width: "34%" }}>Model · prompts</th>
+              <th scope="col" style={{ width: "12%" }}>Verdict</th>
+              <th scope="col" style={{ width: "12%" }}>Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((r) => (
+              <tr key={r.id}>
+                <td data-l="When">{new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+                <td data-l="Step">{r.kind}</td>
+                <td data-l="Model">{r.model} · {r.prompt_version}</td>
+                <td data-l="Verdict">{r.agent_verdict ? <span className={`chip ${r.agent_verdict}`}>{r.agent_verdict}</span> : "—"}</td>
+                <td data-l="Time">{r.total_ms ? `${(r.total_ms / 1000).toFixed(1)} s` : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 

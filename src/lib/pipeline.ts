@@ -1,15 +1,17 @@
 import { askJson, type Llm } from "./llm";
 import { badLineRefs, countMatches, cvForPrompt, groundMatches, numberCv, ruleVerdict } from "./grounding";
-import { draftPrompt, extractPrompt, factCheckPrompt, matchPrompt, PROMPT_VERSION, verdictPrompt } from "./prompts";
+import { draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, verdictPrompt } from "./prompts";
 import {
   Draft,
   Extract,
   FactCheck,
+  Interview,
   Matches,
   Verdict,
   type CheckResult,
   type DraftResult,
   type GroundedMatch,
+  type InterviewResult,
   type TraceStep,
 } from "./schemas";
 
@@ -104,6 +106,28 @@ export async function runDraft(llm: Llm, cvText: string, check: CheckResult, lan
       dr.data.bullets.map((b) => b.cv_lines),
     ),
     trace,
+    prompt_version: PROMPT_VERSION,
+  };
+}
+
+/** Fit report → likely interview questions with answers built from the CV. One model call. */
+export async function runInterview(llm: Llm, cvText: string, check: CheckResult): Promise<InterviewResult> {
+  const cv = numberCv(cvText.slice(0, MAX_CV));
+  const payload = JSON.stringify({
+    job: jobSummary(check.extract),
+    evidence: evidenceList(check.extract.requirements, check.matches),
+    gaps: check.verdict.gaps,
+    cv: cvForPrompt(cv),
+  });
+  const r = await askJson(llm, { task: "interview", system: interviewPrompt.system, user: interviewPrompt.user(payload) }, Interview);
+  return {
+    interview: r.data,
+    // Questions without CV evidence are allowed here, so only count references to lines that don't exist.
+    bad_line_refs: badLineRefs(
+      cv.map((l) => l.n),
+      r.data.questions.map((q) => q.cv_lines).filter((refs) => refs.length > 0),
+    ),
+    trace: [{ step: "interview", ms: r.ms, model: r.model, retried: r.retried }],
     prompt_version: PROMPT_VERSION,
   };
 }

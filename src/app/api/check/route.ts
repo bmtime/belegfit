@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getLlm } from "@/lib/llm";
 import { runCheck } from "@/lib/pipeline";
+import { saveRun } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
@@ -44,6 +45,15 @@ export async function POST(req: Request) {
       : db.from("jobs").insert(row).select().single();
     const { data, error } = await query;
     if (error) throw new HttpError(500, error.message);
+    await saveRun(db, {
+      job_id: data.id,
+      kind: "check",
+      model: llm.name,
+      prompt_version: result.prompt_version,
+      agent_verdict: result.verdict.verdict,
+      trace: result.trace,
+      result,
+    });
     return Response.json({ job: data });
   } catch (e) {
     return errorResponse(e);

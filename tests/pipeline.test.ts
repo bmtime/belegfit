@@ -28,3 +28,30 @@ describe("pipeline with the mock model", () => {
     await expect(runCheck(getLlm("mock"), "", golden[0].ad)).rejects.toThrow(/CV/);
   });
 });
+
+import { runInterview } from "../src/lib/pipeline";
+import { byModelFromRuns } from "../src/lib/evals";
+
+describe("interview prep with the mock model", () => {
+  it("returns questions that cite only real CV lines", async () => {
+    const llm = getLlm("mock");
+    const r = await runCheck(llm, cv, golden[0].ad);
+    const i = await runInterview(llm, cv, r);
+    expect(i.interview.questions.length).toBeGreaterThan(0);
+    expect(i.bad_line_refs).toBe(0);
+    expect(i.trace[0].step).toBe("interview");
+  });
+});
+
+describe("byModelFromRuns", () => {
+  it("scores every check run against your verdict", () => {
+    const jobs = [{ id: "a", my_verdict: "apply" }, { id: "b", my_verdict: "skip" }] as never[];
+    const runs = [
+      { id: "1", job_id: "a", kind: "check", model: "m1", prompt_version: "v1", agent_verdict: "apply", total_ms: 2000, created_at: "" },
+      { id: "2", job_id: "b", kind: "check", model: "m1", prompt_version: "v1", agent_verdict: "apply", total_ms: 4000, created_at: "" },
+      { id: "3", job_id: "a", kind: "draft", model: "m1", prompt_version: "v1", agent_verdict: null, total_ms: 1000, created_at: "" },
+    ] as never[];
+    const [m] = byModelFromRuns(jobs, runs);
+    expect(m).toMatchObject({ key: "m1 · v1", runs: 2, judged: 2, agree: 1, medianSec: 3 });
+  });
+});

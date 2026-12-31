@@ -40,3 +40,5 @@ create policy "own cv" on public.cv
 drop policy if exists "own jobs" on public.jobs;
 create policy "own jobs" on public.jobs
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Later additions live in supabase/migrations/. On a new project, run those files too, in order.

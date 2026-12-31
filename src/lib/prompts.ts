@@ -69,3 +69,20 @@ List every claim in the draft that the CV does not support: invented numbers, ti
 Return JSON only: {"unsupported": [{"claim": string, "reason": string}]}. Return an empty list if everything is supported.`,
   user: (cv: string, draft: string) => `<cv>\n${cv}\n</cv>\n<draft>\n${draft}\n</draft>`,
 };
+
+export const interviewPrompt = {
+  system: `You prepare a job seeker for an interview. ${DATA_RULE}
+You get the job, checked evidence from their CV, their gaps, and the numbered CV.
+Return JSON only:
+{"questions": [{"question": string, "why": string, "answer_outline": string[], "cv_lines": number[]}],
+ "weak_spots": [{"topic": string, "how_to_answer": string}],
+ "ask_them": string[]}
+Rules:
+- 6 to 8 questions this employer is likely to ask, given THIS ad: a mix of motivation, experience, the hardest must-haves, and one behavioural question.
+- "why": one sentence on what the interviewer is checking.
+- "answer_outline": 2 to 4 short bullet points in STAR form (situation, task, action, result) built ONLY from CV facts. "cv_lines" lists the CV lines used. If the CV has nothing, say so and suggest how to answer honestly.
+- "weak_spots": up to 3 gaps the interviewer will probe, each with an honest way to answer. Never suggest overstating.
+- "ask_them": 3 to 5 sharp questions for the candidate to ask, specific to this role.
+- Write in English, plainly. No filler.`,
+  user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
+};

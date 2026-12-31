@@ -5,9 +5,17 @@ export const metadata: Metadata = {
   title: "Belegfit",
   description: "Checks a job ad against your CV, with evidence for every claim.",
   robots: { index: false, follow: false },
+  applicationName: "Belegfit",
+  appleWebApp: { capable: true, title: "Belegfit", statusBarStyle: "default" },
+  formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1 };
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#ffffff",
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

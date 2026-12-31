@@ -94,3 +94,41 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; background:
   .verdict { font-size: 34px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Status filter pills */
+.pipeline { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); cursor: pointer; text-transform: capitalize; display: inline-flex; gap: 6px; align-items: center; }
+.pill b { font-weight: 600; color: var(--muted); }
+.pill[aria-pressed="true"] { background: var(--accent-bg); border-color: #c9d6ff; color: var(--accent-ink); }
+.pill[aria-pressed="true"] b { color: var(--accent-ink); }
+input[type="date"] { width: 100%; border: 1px solid #cfcfc8; border-radius: 10px; padding: 9px 12px; background: var(--card); font-size: 16px; min-height: 44px; }
+code { font-size: 0.92em; background: var(--line2); padding: 1px 5px; border-radius: 4px; }
+
+/* Phones */
+@media (max-width: 700px) {
+  .top { padding: 10px 12px; gap: 8px; position: sticky; top: 0; z-index: 10; padding-top: max(10px, env(safe-area-inset-top)); }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; width: 100%; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; }
+  .card { padding: 16px; }
+  .side { max-width: none; }
+  .wrap { gap: 18px; padding-bottom: max(48px, env(safe-area-inset-bottom)); }
+  .btns .btn { flex: 1 1 auto; }
+
+  /* Tables become one card per row */
+  table.t.stack, .t.stack thead, .t.stack tbody, .t.stack tr, .t.stack th, .t.stack td { display: block; width: 100% !important; }
+  .t.stack thead { display: none; }
+  .t.stack tr { border-bottom: 1px solid var(--line2); padding: 12px 14px; }
+  .t.stack tbody tr:last-child { border-bottom: 0; }
+  .t.stack th, .t.stack td { border: 0; padding: 3px 0; }
+  .t.stack tbody th { font-size: 15px; padding-bottom: 6px; }
+  .t.stack td[data-l]::before { content: attr(data-l); display: inline-block; min-width: 6.5em; color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .t.stack td.evidence::before { display: block; margin-bottom: 2px; }
+}
+.seg { flex-wrap: nowrap; }
+.seg .btn { flex: 1 1 0; padding: 0 8px; }
+@media (max-width: 700px) {
+  .pipeline { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .pipeline::-webkit-scrollbar { display: none; }
+  .pill { flex: none; }
+}

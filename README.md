@@ -42,7 +42,7 @@ Each model call asks for JSON, validates it with a zod schema and retries once w
 ### 1. Supabase
 
 1. Create a project at [supabase.com](https://supabase.com). Pick the Zürich or Frankfurt region if offered.
-2. **SQL Editor → New query**, paste all of `supabase/schema.sql`, click **Run**.
+2. **SQL Editor → New query**, paste all of `supabase/schema.sql`, click **Run**. Then do the same with each file in `supabase/migrations/`, in order.
 3. **Project settings → API**: copy the **Project URL** and the **publishable key** (or the anon key on older projects).
 4. **Create your user, with a password.** Go to **Authentication → Users → Add user → Create new user**. Enter the email you'll put in `ALLOWED_EMAIL`, choose a password, tick **Auto Confirm User**, and create it. No email is needed.
 5. **Authentication → Sign In / Providers → Email**: turn off **Allow new users to sign up**, so nobody else can create an account.
@@ -94,14 +94,28 @@ OLLAMA_MODEL=qwen3:14b      # any model you've pulled; bigger follows the JSON r
 
 The free Vercel plan limits how long a request may run. A check makes three model calls, usually 10 to 30 seconds, and each route asks for up to 60.
 
+### Updating an existing project
+
+When a new file appears in `supabase/migrations/`, run it once in the SQL Editor. The app tells you if a feature needs one.
+
 ## Use it
 
 1. **My CV**: paste your CV as plain text, one point per line. Save.
 2. **Check a job**: paste the ad text and click **Check fit**.
 3. Read the report. Then, on the left, **save your own verdict** with one line of reasoning. Try to decide before reading the agent's.
 4. If you apply: **Draft application**, choose the letter language, read the fact check, copy.
-5. Set the status as the job moves on.
-6. After about 20 judged jobs, open **Evals**.
+5. **Prepare for interview** on any job: likely questions with answers built from your CV, the gaps they'll probe, and questions to ask them.
+6. Set the status as the job moves on. Setting it to *applied* fills in today's date and a follow-up a week later. The **Jobs** tab shows what's due.
+7. After about 20 judged jobs, open **Evals**. Every run is kept, so you can compare models and prompt versions there.
+
+### On your phone
+
+Belegfit installs like an app. Open your Vercel address, then:
+
+- **iPhone (Safari):** Share → **Add to Home Screen**.
+- **Android (Chrome):** menu → **Install app**.
+
+A React Native app may follow later, mainly for sharing a job ad straight from another app.
 
 ## Evals
 
@@ -138,6 +152,5 @@ CI runs all three on every push.
 ## Ideas for later
 
 - Read a job link directly (many job sites block this, so paste is the default).
-- Save every run instead of replacing it, so the app itself can compare models.
 - Swiss-specific checks: work permit, canton, workload percentage.
 - Contribute the grounding check upstream to [career-ops](https://github.com/santifer/career-ops).

@@ -83,3 +83,24 @@ export type DraftResult = {
   trace: TraceStep[];
   prompt_version: string;
 };
+
+export const Interview = z.object({
+  questions: z.array(
+    z.object({
+      question: z.string(),
+      why: z.string(),
+      answer_outline: z.array(z.string()),
+      cv_lines: z.array(z.number().int()),
+    }),
+  ),
+  weak_spots: z.array(z.object({ topic: z.string(), how_to_answer: z.string() })),
+  ask_them: z.array(z.string()),
+});
+export type Interview = z.infer<typeof Interview>;
+
+export type InterviewResult = {
+  interview: Interview;
+  bad_line_refs: number;
+  trace: TraceStep[];
+  prompt_version: string;
+};

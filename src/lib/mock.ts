@@ -15,6 +15,8 @@ export function mockRespond(call: LlmCall): string {
       return JSON.stringify(mockVerdict(between(call.user, "evidence")));
     case "draft":
       return JSON.stringify(mockDraft(between(call.user, "evidence")));
+    case "interview":
+      return JSON.stringify(mockInterview(between(call.user, "evidence")));
     case "factcheck":
       return JSON.stringify({ unsupported: [] });
     default:
@@ -111,5 +113,25 @@ function mockDraft(evidence: string) {
   return {
     bullets: hits.map((h) => ({ text: h.quote, cv_lines: h.cv_lines, targets: h.requirement })),
     letter: "Mock letter. Connect a real model to generate one.",
+  };
+}
+
+function mockInterview(evidence: string) {
+  const e = JSON.parse(evidence || "{}") as {
+    evidence?: { requirement: string; status: string; cv_lines: number[]; quote: string }[];
+  };
+  const ev = e.evidence ?? [];
+  return {
+    questions: ev.slice(0, 6).map((x) => ({
+      question: `Tell us about your experience with: ${x.requirement}`,
+      why: "Checks a stated requirement.",
+      answer_outline: x.status === "missing" ? ["Nothing in the CV. Be honest and show how you would learn it."] : [x.quote],
+      cv_lines: x.status === "missing" ? [] : x.cv_lines,
+    })),
+    weak_spots: ev
+      .filter((x) => x.status === "missing")
+      .slice(0, 3)
+      .map((x) => ({ topic: x.requirement, how_to_answer: "Say plainly that it is new to you, and name a related strength." })),
+    ask_them: ["What does success look like in the first six months?"],
   };
 }

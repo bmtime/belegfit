@@ -1,5 +1,5 @@
 import type { VerdictValue } from "./schemas";
-import type { Job } from "./types";
+import type { Job, Run } from "./types";
 
 export type GoldenLine = {
   id: string;
@@ -55,4 +55,30 @@ export function summarize(jobs: Job[]) {
     ...stats(jobs),
     byModel: [...groups.entries()].map(([key, js]) => ({ key, ...stats(js) })),
   };
+}
+
+/**
+ * Agreement per model and prompt version, over every check ever run
+ * (not just the latest), against your verdict on that job.
+ */
+export function byModelFromRuns(jobs: Job[], runs: Run[]) {
+  const mine = new Map(jobs.filter((j) => j.my_verdict).map((j) => [j.id, j.my_verdict]));
+  const groups = new Map<string, Run[]>();
+  for (const r of runs) {
+    if (r.kind !== "check") continue;
+    const key = `${r.model ?? "unknown"} · ${r.prompt_version ?? "?"}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups.entries()]
+    .map(([key, rs]) => {
+      const judged = rs.filter((r) => mine.has(r.job_id) && r.agent_verdict);
+      return {
+        key,
+        runs: rs.length,
+        judged: judged.length,
+        agree: judged.filter((r) => r.agent_verdict === mine.get(r.job_id)).length,
+        medianSec: median(rs.map((r) => (r.total_ms ?? 0) / 1000).filter((x) => x > 0)),
+      };
+    })
+    .sort((a, b) => b.runs - a.runs);
 }

@@ -1,4 +1,4 @@
-import type { CheckResult, DraftResult, VerdictValue } from "./schemas";
+import type { CheckResult, DraftResult, InterviewResult, VerdictValue } from "./schemas";
 
 export type JobStatus = "saved" | "applied" | "interview" | "rejected" | "offer" | "skipped";
 export const STATUSES: JobStatus[] = ["saved", "applied", "interview", "rejected", "offer", "skipped"];
@@ -20,4 +20,20 @@ export type Job = {
   status: JobStatus;
   model: string | null;
   prompt_version: string | null;
+  // From migration 002; undefined until it has been run.
+  applied_at?: string | null;
+  follow_up_at?: string | null;
+  notes?: string | null;
+  interview_result?: InterviewResult | null;
+};
+
+export type Run = {
+  id: string;
+  job_id: string;
+  created_at: string;
+  kind: "check" | "draft" | "interview";
+  model: string | null;
+  prompt_version: string | null;
+  agent_verdict: VerdictValue | null;
+  total_ms: number | null;
 };
