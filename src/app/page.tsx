@@ -7,12 +7,14 @@ import { loadJobs, loadRuns } from "@/components/api";
 import { CheckView, type Incoming } from "@/components/CheckView";
 import { CvView } from "@/components/CvView";
 import { EvalsView } from "@/components/EvalsView";
+import { HomeView } from "@/components/HomeView";
 import { JobsView } from "@/components/JobsView";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
 
-type View = "check" | "jobs" | "evals" | "cv" | "job";
+type View = "home" | "check" | "jobs" | "evals" | "cv" | "job";
 const TABS: [View, string][] = [
+  ["home", "Home"],
   ["check", "Check a job"],
   ["jobs", "Jobs"],
   ["evals", "Evals"],
@@ -21,7 +23,7 @@ const TABS: [View, string][] = [
 
 export default function Home() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [view, setView] = useState<View>("check");
+  const [view, setView] = useState<View>("home");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [migrated, setMigrated] = useState(true);
@@ -108,7 +110,9 @@ export default function Home() {
   return (
     <>
       <header className="top">
-        <div className="brand">Belegfit</div>
+        <button className="brand" onClick={() => setView("home")} style={{ all: "unset", cursor: "pointer", fontFamily: "'Space Grotesk', Inter, sans-serif", fontWeight: 700, fontSize: 20 }}>
+          Belegfit
+        </button>
         <nav className="tabs" aria-label="Sections">
           {TABS.map(([v, label]) => (
             <button key={v} className="tab" aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
@@ -122,6 +126,7 @@ export default function Home() {
       </header>
       <main className="wrap">
         {error && <div className="error">{error}</div>}
+        {view === "home" && <HomeView jobs={jobs} onOpen={open} go={(v) => { setView(v); window.scrollTo(0, 0); }} />}
         {view === "check" && (
           <CheckView
             incoming={incoming}
