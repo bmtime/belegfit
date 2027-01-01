@@ -79,7 +79,7 @@ export function HomeView({ jobs, onOpen, go }: { jobs: Job[]; onOpen: (id: strin
                   className="step"
                   style={{
                     display: "flex", gap: 14, alignItems: "flex-start", padding: 14, borderRadius: 10,
-                    border: `1px solid ${isNext ? "#c9d6ff" : "var(--line2)"}`, background: isNext ? "var(--accent-bg)" : "transparent",
+                    border: `1px solid ${isNext ? "var(--accent-line)" : "var(--line2)"}`, background: isNext ? "var(--accent-bg)" : "transparent",
                   }}
                 >
                   <span

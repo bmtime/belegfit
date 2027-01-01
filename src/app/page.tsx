@@ -11,6 +11,7 @@ import { HomeView } from "@/components/HomeView";
 import { JobsView } from "@/components/JobsView";
 import { HowView } from "@/components/HowView";
 import { ModelPicker } from "@/components/ModelPicker";
+import { Shell, type NavItem } from "@/components/Shell";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
@@ -23,6 +24,15 @@ const TABS: [View, string][] = [
   ["evals", "Evals"],
   ["cv", "My CV"],
   ["how", "How it works"],
+];
+
+const NAV: NavItem[] = [
+  { id: "home", label: "Home", icon: "home" },
+  { id: "check", label: "Check a job", icon: "check" },
+  { id: "jobs", label: "Jobs", icon: "jobs" },
+  { id: "cv", label: "My CV", icon: "cv" },
+  { id: "evals", label: "Evals", icon: "evals" },
+  { id: "how", label: "How it works", icon: "how" },
 ];
 
 const TAB_VIEWS: View[] = ["home", "check", "jobs", "evals", "cv", "how"];
@@ -155,25 +165,28 @@ export default function Home() {
     document.title = `${t} · Belegfit`;
   }
 
+  const here = view === "job" ? "jobs" : view;
+  const crumbs: { label: string; onClick?: () => void }[] = [{ label: "Belegfit", onClick: () => go("home") }];
+  if (view === "job") {
+    crumbs.push({ label: "Jobs", onClick: () => go("jobs") });
+    crumbs.push({ label: job?.title || "Job" });
+  } else if (view !== "home") crumbs.push({ label: TITLES[view] });
+  else crumbs.push({ label: "Home" });
+
   return (
-    <>
-      <header className="top">
-        <button className="brand" onClick={() => go("home")} style={{ all: "unset", cursor: "pointer", fontFamily: "'Space Grotesk', Inter, sans-serif", fontWeight: 700, fontSize: 20 }}>
-          Belegfit
-        </button>
-        <nav className="tabs" aria-label="Sections">
-          {TABS.map(([v, label]) => (
-            <button key={v} className="tab" aria-current={view === v ? "page" : undefined} onClick={() => go(v)}>
-              {label}
-            </button>
-          ))}
+    <Shell
+      items={NAV}
+      current={here}
+      onGo={(id) => go(id as View)}
+      crumbs={crumbs}
+      onSignOut={() => supabase().auth.signOut()}
+      right={
+        <>
           <NotificationCenter onOpenJob={(id) => open(id)} />
           <ModelPicker />
-          <button className="tab" onClick={() => supabase().auth.signOut()}>
-            Sign out
-          </button>
-        </nav>
-      </header>
+        </>
+      }
+    >
       <main className="wrap">
         {error && <div className="error">{error}</div>}
         {view === "home" && <HomeView jobs={jobs} onOpen={open} go={(v) => go(v)} />}
@@ -207,6 +220,6 @@ export default function Home() {
             <div className="card muted">{jobsLoaded ? "This job wasn't found. It may have been deleted." : "Loading…"}</div>
           ))}
       </main>
-    </>
+    </Shell>
   );
 }

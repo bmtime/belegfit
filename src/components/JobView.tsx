@@ -162,7 +162,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             {(
               [
                 ["Matched", r.counts.matched, "var(--accent)"],
-                ["Partly matched", r.counts.partial, "#e8892b"],
+                ["Partly matched", r.counts.partial, "var(--stretch)"],
                 ["Missing", r.counts.missing, "var(--dark)"],
               ] as const
             ).map(([label, count, color]) => (
@@ -716,7 +716,7 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
   const statusByKey = new Map(job.check_result!.extract.requirements.map((q) => [reqKey(q.text), job.check_result!.matches.find((m) => m.req_id === q.id)?.status]));
   const toAdd = notes.filter((n) => n.comment && statusByKey.get(reqKey(n.req_text)) !== "matched");
   return (
-    <div className="card" style={{ borderColor: "#c9d6ff", background: "var(--accent-bg)" }}>
+    <div className="card" style={{ borderColor: "var(--accent-line)", background: "var(--accent-bg)" }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <b>With your {notes.length} note{notes.length > 1 ? "s" : ""}</b>
         <button className="btn" onClick={onRetry} disabled={busy}>
@@ -737,7 +737,7 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
         </>
       )}
       {toAdd.length > 0 && (
-        <div className="small" style={{ borderTop: "1px solid #c9d6ff", paddingTop: 10 }}>
+        <div className="small" style={{ borderTop: "1px solid var(--accent-line)", paddingTop: 10 }}>
           <b>Worth adding to your CV:</b> employers can&apos;t see your notes, only your CV. Consider a line covering:
           <ul className="tight" style={{ marginTop: 4 }}>
             {toAdd.map((n) => <li key={n.req_text}>{n.comment}</li>)}
@@ -789,7 +789,7 @@ function CompareCvs({ job, busy, disabled, onCompare, onUse }: { job: Job; busy:
                   {q.cv.id === job.cv_id && <span className="muted small"> · used</span>}
                 </span>
                 <div className="bar" style={{ flex: 1, maxWidth: 260 }}>
-                  <div style={{ width: `${Math.round(q.score * 100)}%`, background: i === 0 ? "var(--accent)" : "#b9c3d6" }} />
+                  <div style={{ width: `${Math.round(q.score * 100)}%`, background: i === 0 ? "var(--accent)" : "var(--track2)" }} />
                 </div>
                 <span className="small muted" style={{ width: 44 }}>
                   {q.covered}/{q.total}
@@ -951,7 +951,7 @@ function Drafts({ job, busy, disabled, onDraft }: { job: Job; busy: boolean; dis
                   for &ldquo;{b.targets}&rdquo;
                 </div>
                 {(b.master_lines?.length ?? 0) > 0 && (
-                  <div className="small" style={{ color: "#3f7a3f" }}>
+                  <div className="small" style={{ color: "var(--ok-ink)" }}>
                     Uses facts from your Career Master{b.cv_lines.length ? "" : " only"}: add this point to the CV you send.
                   </div>
                 )}
@@ -1124,7 +1124,7 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
             Saved as <b>{res.cv.name}</b> in My CV, not as your default.
           </div>
           {res.result.issues.length === 0 ? (
-            <div className="small" style={{ color: "#3f7a3f" }}>
+            <div className="small" style={{ color: "var(--ok-ink)" }}>
               Every line cites your own material, every specific term is in your Master or CVs, and your wording rules hold. Read it through anyway.
             </div>
           ) : (

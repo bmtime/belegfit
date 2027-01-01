@@ -103,7 +103,7 @@ export function Login() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                style={{ width: "100%", border: "1px solid #cfcfc8", borderRadius: 10, padding: "10px 12px", fontSize: 16 }}
+                style={{ width: "100%", border: "1px solid var(--field-line)", borderRadius: 10, padding: "10px 12px", fontSize: 16, background: "var(--card)" }}
               />
             </label>
             <button className="btn" disabled={busy || !email || !password}>
