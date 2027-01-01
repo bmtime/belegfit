@@ -120,20 +120,29 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
 
       <details className="card">
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add your LinkedIn profile</summary>
+        <b className="small">Quick: LinkedIn&apos;s PDF</b>
         <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>
           <li>
-            On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Download my data</b>.
+            On linkedin.com, open your profile, click <b>Resources</b> (or <b>More</b>), then <b>Save to PDF</b>.
           </li>
           <li>
-            Choose <b>Download larger data archive</b> and click <b>Request archive</b>. Ticking only &ldquo;Profile&rdquo; gives just your name, headline and summary, without jobs or education.
-          </li>
-          <li>LinkedIn emails you twice: a first .zip within minutes, the complete one within a day. Either works if it has your jobs. Download it and don&apos;t unzip it.</li>
-          <li>
-            Here, click <b>+ New CV</b>, then <b>Import LinkedIn export (.zip)</b>, check the result and save.
+            Here, click <b>+ New CV</b>, name it &ldquo;LinkedIn&rdquo;, click <b>Upload PDF or Word</b>, check the result and save. No tidying needed: jobs, companies, dates and descriptions are read by the PDF&apos;s layout.
           </li>
         </ol>
         <p className="muted small" style={{ margin: 0 }}>
-          The export has every job, description, degree and skill exactly as LinkedIn stores them, so nothing needs tidying. The .zip is read in your browser: only those profile files are used, and your messages and connections never leave your device. LinkedIn&apos;s &ldquo;Save to PDF&rdquo; still works too, but it leaves details out.
+          LinkedIn&apos;s PDF only includes your top 3 skills and no dates for your degrees. Add those by hand in Edit, or use the full export below.
+        </p>
+        <b className="small">Complete: LinkedIn&apos;s data export</b>
+        <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>
+          <li>
+            On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Download my data</b>, choose <b>Download larger data archive</b> and click <b>Request archive</b>. It can take up to a day.
+          </li>
+          <li>
+            Download the .zip without unzipping it. Here, open your LinkedIn CV, click <b>Edit</b>, then <b>Import LinkedIn export (.zip)</b>.
+          </li>
+        </ol>
+        <p className="muted small" style={{ margin: 0 }}>
+          It has all your skills, degree dates and certifications. The .zip is read in your browser: only the profile files are used, and your messages and connections never leave your device.
         </p>
       </details>
     </>
