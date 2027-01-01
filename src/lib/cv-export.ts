@@ -12,7 +12,9 @@ export const TEMPLATES: { id: TemplateId; label: string; hint: string }[] = [
   { id: "compact", label: "Compact", hint: "Smaller type and spacing, fits more on two pages" },
 ];
 
-export type DocEntry = { title: string; subtitle: string; dates: string; bullets: string[] };
+export type DocRole = { title: string; dates: string; bullets: string[] };
+/** `roles` is set when several titles at one employer are shown as one group (title is then the employer). */
+export type DocEntry = { title: string; subtitle: string; dates: string; bullets: string[]; roles?: DocRole[] };
 export type DocSection = { title: string; entries: DocEntry[]; groups: { label: string; text: string }[]; lines: string[]; chips: string[] };
 export type CvDoc = { name: string; headline: string; contact: string[]; summary: string[]; sections: DocSection[] };
 
@@ -36,6 +38,7 @@ export function toDoc(text: string): CvDoc {
         dates: e.dates ?? "",
         bullets: e.bullets.map((b) => cleanText(b.text)),
       }));
+      sec.entries = groupRoles(sec.entries);
     } else {
       // "Product & Delivery" followed by "Backlog management, user stories, ..." is one group.
       const items = s.items.map((i) => cleanText(i.text));
@@ -54,6 +57,33 @@ export function toDoc(text: string): CvDoc {
     doc.sections.push(sec);
   }
   return doc;
+}
+
+/**
+ * "Nestlé Research | Switzerland" with the first title as its subtitle, followed by more titles with
+ * dates and no subtitle of their own, is one employer with several roles. Showing them as a group
+ * keeps bullets from looking as if they belong only to the title just above them.
+ */
+export function groupRoles(entries: DocEntry[]): DocEntry[] {
+  const out: DocEntry[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const a = entries[i];
+    const more: DocEntry[] = [];
+    while (a.subtitle && a.dates && entries[i + 1] && !entries[i + 1].subtitle && entries[i + 1].dates) more.push(entries[++i]);
+    if (!more.length) {
+      out.push(a);
+      continue;
+    }
+    const roles: DocRole[] = [{ title: a.subtitle, dates: a.dates, bullets: a.bullets }, ...more.map((m) => ({ title: m.title, dates: m.dates, bullets: m.bullets }))];
+    const end = roles[0].dates.split(/\s*[–—-]\s*/).pop() ?? "";
+    const start = roles[roles.length - 1].dates.split(/\s*[–—-]\s*/)[0] ?? "";
+    // Bullets only under the last title mean one list for the whole time there: put them under the employer.
+    const shared = roles.slice(0, -1).every((r) => !r.bullets.length);
+    const bullets = shared ? roles[roles.length - 1].bullets : [];
+    if (shared) roles[roles.length - 1] = { ...roles[roles.length - 1], bullets: [] };
+    out.push({ title: a.title.replace(/\s{2,}/g, " "), subtitle: "", dates: start && end ? `${start} – ${end}` : a.dates, bullets, roles });
+  }
+  return out;
 }
 
 export function fileBase(doc: CvDoc, cvName: string): string {
@@ -121,6 +151,12 @@ export function toHtml(doc: CvDoc, t: TemplateId, title: string): string {
         .map(
           (e) => `<div class="entry"><div class="row"><span class="t">${esc(e.title)}</span><span class="d">${esc(e.dates)}</span></div>
             ${e.subtitle ? `<div class="sub">${esc(e.subtitle)}</div>` : ""}
+            ${(e.roles ?? [])
+              .map(
+                (r) => `<div class="role"><div class="row"><span class="rt">${esc(r.title)}</span><span class="d">${esc(r.dates)}</span></div>
+                  ${r.bullets.length ? `<ul>${r.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}</div>`,
+              )
+              .join("")}
             ${e.bullets.length ? `<ul>${e.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}</div>`,
         )
         .join("")}
@@ -132,6 +168,8 @@ export function toHtml(doc: CvDoc, t: TemplateId, title: string): string {
     @page { size: A4; margin: 16mm 17mm; }
     html, body { margin: 0; } body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     section { break-inside: auto; } .entry .row, .entry .sub { break-after: avoid; } li { break-inside: avoid; } h2 { break-after: avoid; }
+    .role { margin: 3pt 0 0 0; padding-left: 8pt; border-left: 2px solid #d5dbe8; } .role + .role { margin-top: 5pt; } .rt { font-weight: 500; color: #333; }
+    .role:has(ul) + .role { margin-top: 7pt; }
     @media screen { body { max-width: 176mm; margin: 14mm auto; } }
     ${CSS[t]}${extra}
   </style></head><body>`;
@@ -140,7 +178,7 @@ export function toHtml(doc: CvDoc, t: TemplateId, title: string): string {
     const main = doc.sections.filter((x) => !isSidebar(x.title));
     const sideSec = (x: DocSection) => `<section><h2>${esc(x.title)}</h2>
       ${x.groups.map((g) => `<div class="group"><b>${esc(g.label)}</b>${esc(g.text)}</div>`).join("")}
-      ${x.entries.map((e) => `<div class="entry"><div class="t">${esc(e.title)}</div>${e.subtitle ? `<div class="sub">${esc(e.subtitle)}</div>` : ""}${e.dates ? `<div class="d">${esc(e.dates)}</div>` : ""}${e.bullets.map((b) => `<div>${esc(b)}</div>`).join("")}</div>`).join("")}
+      ${x.entries.map((e) => `<div class="entry"><div class="t">${esc(e.title)}</div>${e.subtitle ? `<div class="sub">${esc(e.subtitle)}</div>` : ""}${e.dates ? `<div class="d">${esc(e.dates)}</div>` : ""}${(e.roles ?? []).map((r) => `<div class="sub">${esc(r.title)}, ${esc(r.dates)}</div>`).join("")}${e.bullets.map((b) => `<div>${esc(b)}</div>`).join("")}</div>`).join("")}
       ${x.lines.map((l) => `<p style="margin:0 0 4pt">${esc(l)}</p>`).join("")}
       ${x.chips.length ? `<div class="chips">${x.chips.flatMap((c) => c.split(/\s*[|·]\s*/)).map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}
     </section>`;
@@ -163,6 +201,8 @@ export function toHtml(doc: CvDoc, t: TemplateId, title: string): string {
     @page { size: A4; margin: 16mm 17mm; }
     html, body { margin: 0; } body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     section { break-inside: auto; } .entry .row, .entry .sub { break-after: avoid; } li { break-inside: avoid; } h2 { break-after: avoid; }
+    .role { margin: 3pt 0 0 0; padding-left: 8pt; border-left: 2px solid #d5dbe8; } .role + .role { margin-top: 5pt; } .rt { font-weight: 500; color: #333; }
+    .role:has(ul) + .role { margin-top: 7pt; }
     @media screen { body { max-width: 176mm; margin: 14mm auto; } }
     ${CSS[t]}
   </style></head><body>
@@ -228,6 +268,7 @@ export async function toDocx(doc: CvDoc, t: TemplateId): Promise<Blob> {
           out.push(new Paragraph({ spacing: { before: 40 }, children: [new TextRun({ text: e.title, bold: true })] }));
           if (e.subtitle) out.push(new Paragraph({ children: [new TextRun({ text: e.subtitle, color: "444444" })] }));
           if (e.dates) out.push(new Paragraph({ children: [new TextRun({ text: e.dates, color: "555555", size: size - 2 })] }));
+          for (const r of e.roles ?? []) out.push(new Paragraph({ children: [new TextRun({ text: `${r.title}, ${r.dates}`, color: "444444" })] }));
           for (const b of e.bullets) out.push(new Paragraph({ spacing: { after: 30 }, children: [new TextRun({ text: b })] }));
           continue;
         }
@@ -240,6 +281,19 @@ export async function toDocx(doc: CvDoc, t: TemplateId): Promise<Blob> {
           }),
         );
         if (e.subtitle) out.push(new Paragraph({ keepNext: !two && e.bullets.length > 0, children: [new TextRun({ text: e.subtitle, italics: t === "classic", color: "444444" })] }));
+        for (const r of e.roles ?? []) {
+          out.push(
+            new Paragraph({
+              keepNext: !two,
+              spacing: { before: t === "compact" ? 30 : 60 },
+              indent: { left: 160 },
+              border: { left: { style: BorderStyle.SINGLE, size: 8, color: "D5DBE8", space: 6 } },
+              tabStops: [{ type: TabStopType.RIGHT, position: width }],
+              children: [new TextRun({ text: r.title, italics: t === "classic", color: "333333" }), ...(r.dates ? [new TextRun({ text: `\t${r.dates}`, color: "555555", italics: t === "classic" })] : [])],
+            }),
+          );
+          for (const b of r.bullets) out.push(new Paragraph({ numbering: { reference: "dots", level: 0 }, spacing: { after: 30 }, children: [new TextRun({ text: b })] }));
+        }
         for (const b of e.bullets) out.push(new Paragraph({ numbering: { reference: "dots", level: 0 }, spacing: { after: 30 }, children: [new TextRun({ text: b })] }));
       }
       for (const g of s.groups)

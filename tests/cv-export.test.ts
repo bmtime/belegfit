@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileBase, toDoc, toDocx, toHtml } from "../src/lib/cv-export";
+import { fileBase, groupRoles, toDoc, toDocx, toHtml } from "../src/lib/cv-export";
 
 const CV = `Alex Example
 
@@ -50,8 +50,9 @@ describe("CV export", () => {
       { label: "Technical Skills", text: "Python, React, FastAPI" },
     ]);
     const exp = doc.sections.find((s) => s.title === "Professional experience")!;
-    expect(exp.entries.map((e) => e.dates)).toEqual(["May 2025 – Present", "Jan 2023 – Apr 2025"]);
-    expect(exp.entries[1].bullets[0]).toMatch(/^Led the dairy/);
+    expect(exp.entries[0].dates).toBe("Jan 2023 – Present");
+    expect(exp.entries[0].roles?.map((r) => r.dates)).toEqual(["May 2025 – Present", "Jan 2023 – Apr 2025"]);
+    expect(exp.entries[0].bullets[0]).toMatch(/^Led the dairy/);
     expect(fileBase(doc, "Technical Product Owner")).toBe("Alex_Example_CV_Technical_Product_Owner");
   });
   it("makes a Word file and a print page for each template", async () => {
@@ -62,5 +63,32 @@ describe("CV export", () => {
       expect(html).toContain("Backlog management, user stories, Scrum, Jira");
       expect(html).not.toMatch(/<script/);
     }
+  });
+});
+
+
+describe("several titles at one employer", () => {
+  const base = [
+    { title: "Acme  |  Zurich", subtitle: "Senior Engineer", dates: "May 2025 – Present", bullets: [] as string[] },
+    { title: "Engineer", subtitle: "", dates: "Jan 2023 – Apr 2025", bullets: [] as string[] },
+    { title: "Consultant", subtitle: "", dates: "Oct 2016 – Dec 2022", bullets: ["Built things"] },
+    { title: "Other Co", subtitle: "Developer", dates: "2015 – 2016", bullets: ["Did stuff"] },
+  ];
+  it("puts one shared list under the employer, with the full span", () => {
+    const g = groupRoles(base);
+    expect(g).toHaveLength(2);
+    expect(g[0].title).toBe("Acme | Zurich");
+    expect(g[0].dates).toBe("Oct 2016 – Present");
+    expect(g[0].roles?.map((r) => r.title)).toEqual(["Senior Engineer", "Engineer", "Consultant"]);
+    expect(g[0].bullets).toEqual(["Built things"]);
+    expect(g[0].roles?.every((r) => !r.bullets.length)).toBe(true);
+    expect(g[1].roles).toBeUndefined();
+  });
+  it("keeps bullets with their own title when they are split", () => {
+    const split = base.map((e, i) => (i === 0 ? { ...e, bullets: ["AI work"] } : e));
+    const g = groupRoles(split);
+    expect(g[0].bullets).toEqual([]);
+    expect(g[0].roles?.[0].bullets).toEqual(["AI work"]);
+    expect(g[0].roles?.[2].bullets).toEqual(["Built things"]);
   });
 });
