@@ -122,10 +122,10 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add your LinkedIn profile</summary>
         <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>
           <li>
-            On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Get a copy of your data</b>.
+            On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Download my data</b>.
           </li>
           <li>
-            Choose <b>Want something in particular?</b> and tick <b>Positions</b>, <b>Education</b>, <b>Skills</b>, <b>Languages</b> and <b>Profile</b> (or take the whole archive). Click <b>Request archive</b>.
+            Choose <b>Want something in particular?</b>, tick <b>Profile</b> and click <b>Request archive</b>. If the import below then says jobs or education are missing, request the <b>larger data archive</b> instead; it has everything but can take up to a day.
           </li>
           <li>LinkedIn emails you a link, usually within minutes. Download the .zip and don&apos;t unzip it.</li>
           <li>
@@ -183,7 +183,7 @@ function CvEditor({
       const n = (k: string, one: string, many = one + "s") => (r.found[k] ? `${r.found[k]} ${r.found[k] === 1 ? one : many}` : "");
       const got = [n("positions", "position"), n("education", "school"), n("skills", "skill"), n("languages", "language"), n("certifications", "certification"), n("projects", "project")].filter(Boolean).join(", ");
       const miss = r.missing.length
-        ? ` Not in this export: ${r.missing.join(", ")}. LinkedIn sometimes sends these in a second, larger export a day later.`
+        ? ` Not in this export: ${r.missing.join(", ")}. Request the larger data archive on LinkedIn, which has everything.`
         : "";
       setNote(`Imported ${got || "your profile"} from LinkedIn. Only profile files were read; messages, connections and other files in the export were skipped.${miss} Check it, then save.`);
     } catch (e) {
@@ -324,7 +324,7 @@ function CvEditor({
           style={{ display: "none" }}
           onChange={(e) => e.target.files?.[0] && importLinkedIn(e.target.files[0])}
         />
-        <button className="btn" disabled={!!busy} onClick={() => zipFile.current?.click()} title="The .zip from LinkedIn: Settings → Data privacy → Get a copy of your data">
+        <button className="btn" disabled={!!busy} onClick={() => zipFile.current?.click()} title="The .zip from LinkedIn: Settings → Data privacy → Download my data">
           Import LinkedIn export (.zip)
         </button>
         <button className="btn" disabled={!!busy || text.trim().length < 50} onClick={tidy} title="Puts one point per line. Every line is checked against your original.">
