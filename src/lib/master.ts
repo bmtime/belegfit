@@ -85,10 +85,16 @@ export function parseMaster(text: string): Master {
       let cur: MasterItem | null = null;
       for (const l of s.lines) {
         const numbered = l.match(/^(\d+)\.\s+(.*)$/);
-        const dated = !numbered && /\s{2,}/.test(l) && DATES.test(l) ? l : null;
+        // "RouteRank - Full Stack Developer  Sep 2015 - Sep 2016" (dates at the end; two spaces optional).
+        const endDates = l.match(new RegExp(`\\s+(${DATES.source})\\s*$`));
+        const dated = !numbered && (/\s{2,}/.test(l) || (endDates && /\s[-–]\s/.test(l.slice(0, endDates.index)))) && DATES.test(l) ? l : null;
         if (numbered || dated) {
           const head = numbered ? numbered[2] : l;
-          const [main, ...rest] = head.split(/\s{2,}/);
+          let [main, ...rest] = head.split(/\s{2,}/);
+          if (!rest.length && endDates && !numbered) {
+            main = head.slice(0, endDates.index);
+            rest = [endDates[1]];
+          }
           const meta = rest.join("  ").trim();
           let title = main.trim();
           let org = "";

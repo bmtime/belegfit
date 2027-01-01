@@ -63,9 +63,12 @@ function startsWith(bytes: Uint8Array, s: string) {
 }
 
 function tidyWhitespace(s: string): string {
+  // A tab or a run of spaces stays as two spaces: documents use it to separate a title from its dates or notes.
   return s
     .replace(/\r\n?/g, "\n")
-    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/\u00a0/g, " ")
+    .replace(/[ ]*\t[ \t]*/g, "  ")
+    .replace(/ {3,}/g, "  ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
