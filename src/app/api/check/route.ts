@@ -31,9 +31,14 @@ export async function POST(req: Request) {
     // A tailored CV counts only for the job it was made for.
     let tailoredHere: string[] = [];
     let fb: JobFeedback | null = null;
+    let before: { title: string | null; company: string | null; location: string | null } | null = null;
     if (jobId) {
-      const prev = await db.from("jobs").select("feedback").eq("id", jobId).maybeSingle();
-      if (!prev.error) fb = ((prev.data as { feedback?: JobFeedback | null } | null)?.feedback ?? null);
+      const prev = await db.from("jobs").select("feedback, title, company, location").eq("id", jobId).maybeSingle();
+      if (!prev.error) {
+        const p = prev.data as { feedback?: JobFeedback | null; title: string | null; company: string | null; location: string | null } | null;
+        fb = p?.feedback ?? null;
+        before = p ? { title: p.title, company: p.company, location: p.location } : null;
+      }
       tailoredHere = fb?.tailored_cv_ids ?? [];
     }
     const all = await loadAllCvs(db);
@@ -60,9 +65,10 @@ export async function POST(req: Request) {
     const row = {
       ad,
       url: url || null,
-      title: result.extract.title || null,
-      company: result.extract.company || null,
-      location: result.extract.location || null,
+      // A re-run keeps what it can't find again (ads often start below the title), instead of wiping it.
+      title: result.extract.title || before?.title || null,
+      company: result.extract.company || before?.company || null,
+      location: result.extract.location || before?.location || null,
       check_result: result,
       agent_verdict: result.verdict.verdict,
       rule_verdict: result.rule_verdict,
