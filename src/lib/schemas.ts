@@ -6,6 +6,8 @@ export const Requirement = z.object({
   type: z.enum(["must", "nice"]),
   category: z.enum(["experience", "skill", "language", "domain", "education", "other"]),
   level: z.string().nullable().optional(),
+  /** The ad's own words for this requirement, copied as written. Older checks don't have it. */
+  source: z.string().nullable().optional(),
 });
 export type Requirement = z.infer<typeof Requirement>;
 

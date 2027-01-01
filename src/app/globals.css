@@ -161,3 +161,14 @@ code { font-size: 0.92em; background: var(--line2); padding: 1px 5px; border-rad
 .linkish:hover { text-decoration: underline; }
 .linkish:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .linkish:disabled { color: var(--muted); cursor: default; }
+
+/* Where a requirement comes from in the ad */
+.ad-peek { position: fixed; z-index: 50; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(20,20,10,.14); padding: 12px 14px; font-size: 14px; line-height: 21px; }
+.ad-peek-h { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.ad-peek-h .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ad-peek-b { white-space: pre-wrap; max-height: 220px; overflow: hidden; }
+.ad-peek mark, .ad-text mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 2px; }
+.ad-peek mark.closest, .ad-text mark.closest { background: #fef3c7; text-decoration: underline dotted #b45309; text-underline-offset: 3px; }
+.ad-text mark.active { background: #fbbf24; box-shadow: 0 0 0 2px #f59e0b; }
+.t tbody tr.row-peek > * { background: #fffbeb; }
+@media (hover: none) { .ad-peek { display: none; } }

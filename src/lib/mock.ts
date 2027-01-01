@@ -62,6 +62,7 @@ function mockExtract(ad: string) {
       type: /plus|nice|advantage|optional|von vorteil|un atout/i.test(text) ? "nice" : "must",
       category: /german|french|english|italian|deutsch|français|\b[abc][12]\b/i.test(text) ? "language" : "skill",
       level: (text.match(/\b([ABC][12])\b/) ?? [null, null])[1],
+      source: text,
     })),
   };
 }

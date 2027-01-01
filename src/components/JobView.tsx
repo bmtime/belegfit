@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
 import { MIGRATION_HINT } from "@/lib/runs";
@@ -13,6 +14,44 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const r = job.check_result;
   const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare" | "reassess">("");
   const [error, setError] = useState("");
+  const [peek, setPeek] = useState<{ id: string; top: number; left: number; width: number; above: boolean } | null>(null);
+  const [adOpen, setAdOpen] = useState(false);
+  const [activeMark, setActiveMark] = useState("");
+  const adRef = useRef<HTMLDetailsElement>(null);
+
+  // The preview is placed with fixed coordinates, so hide it when the page moves.
+  useEffect(() => {
+    if (!peek) return;
+    const hide = () => setPeek(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [peek]);
+
+  useEffect(() => {
+    if (!adOpen || !activeMark) return;
+    const el = document.querySelector(`mark[data-reqs~="${CSS.escape(activeMark)}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [adOpen, activeMark]);
+
+  function showPeek(id: string, el: HTMLElement) {
+    if (typeof window === "undefined" || !window.matchMedia("(hover: hover)").matches) return;
+    const b = el.getBoundingClientRect();
+    const width = Math.min(480, window.innerWidth - 32);
+    const left = Math.max(16, Math.min(b.left, window.innerWidth - width - 16));
+    const above = b.bottom + 220 > window.innerHeight && b.top > 240;
+    setPeek({ id, top: above ? b.top - 8 : b.bottom + 8, left, width, above });
+  }
+
+  function openInAd(id: string) {
+    setPeek(null);
+    setActiveMark(id);
+    setAdOpen(true);
+    if (adRef.current) adRef.current.open = true;
+  }
 
   async function run(kind: "rerun" | "draft" | "interview" | "compare" | "reassess", fn: () => Promise<{ job: Job }>) {
     setBusy(kind);
@@ -33,6 +72,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const canNote = "feedback" in job;
   const feedback: JobFeedback = job.feedback ?? { rows: {} };
   const reRows = new Map((feedback.reassessed?.rows ?? []).map((x) => [x.req_id, x]));
+  const spans = new Map<string, AdSpan | null>(reqs.map((q) => [q.id, locateInAd(job.ad, q.source, q.text)]));
+  const peekReq = peek ? reqs.find((q) => q.id === peek.id) : undefined;
+  const peekSpan = peek ? spans.get(peek.id) ?? null : null;
 
   async function saveNote(reqText: string, note: RowFeedback | null) {
     const rows = { ...feedback.rows };
@@ -153,10 +195,24 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                 {reqs.map((q) => {
                   const m = byId.get(q.id);
                   return (
-                    <tr key={q.id}>
+                    <tr
+                      key={q.id}
+                      className={peek?.id === q.id ? "row-peek" : undefined}
+                      onMouseEnter={(e) => showPeek(q.id, e.currentTarget)}
+                      onMouseLeave={() => setPeek(null)}
+                    >
                       <th scope="row">
                         {q.text}
                         {q.level ? <span className="muted"> ({q.level})</span> : null}
+                        <div>
+                          {spans.get(q.id) ? (
+                            <button type="button" className="linkish small" onClick={() => openInAd(q.id)}>
+                              Show in ad
+                            </button>
+                          ) : (
+                            <span className="muted small">Not found in the ad text</span>
+                          )}
+                        </div>
                       </th>
                       <td data-l="Type">{q.type === "must" ? "Must" : "Nice"}</td>
                       <td data-l="Status">
@@ -195,6 +251,36 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               </tbody>
             </table>
           </div>
+          {peek && peekReq && (
+            <div
+              className="ad-peek"
+              role="tooltip"
+              style={{ top: peek.top, left: peek.left, width: peek.width, transform: peek.above ? "translateY(-100%)" : undefined }}
+            >
+              <div className="ad-peek-h">
+                In the ad
+                <span className="muted">
+                  {peekSpan ? (peekSpan.how === "exact" ? " · the ad's own words" : " · closest passage, worded differently") : ""}
+                </span>
+              </div>
+              {peekSpan ? (
+                (() => {
+                  const x = excerpt(job.ad, peekSpan);
+                  return (
+                    <div className="ad-peek-b">
+                      {x.before}
+                      <mark className={peekSpan.how === "closest" ? "closest" : undefined}>{x.hit}</mark>
+                      {x.after}
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="ad-peek-b muted">
+                  This requirement couldn&apos;t be found in the ad text. The agent may have inferred it, so check the ad yourself.
+                </div>
+              )}
+            </div>
+          )}
 
           {"cv_compare" in job && (
             <CompareCvs
@@ -212,9 +298,12 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
 
           <History runs={runs} />
 
-          <details className="card">
+          <details className="card" ref={adRef} open={adOpen} onToggle={(e) => setAdOpen((e.currentTarget as HTMLDetailsElement).open)}>
             <summary style={{ cursor: "pointer", fontWeight: 500 }}>Original job ad</summary>
-            <div className="letter small">{job.ad}</div>
+            <p className="muted small" style={{ margin: "8px 0" }}>
+              Highlighted: where each requirement comes from. Dotted underline means the closest passage, because the ad words it differently.
+            </p>
+            <AdText ad={job.ad} items={reqs.map((q) => ({ id: q.id, label: q.text, span: spans.get(q.id) ?? null }))} active={activeMark} />
           </details>
         </div>
       </div>
@@ -799,4 +888,35 @@ function Drafts({ job, busy, disabled, onDraft }: { job: Job; busy: boolean; dis
       )}
     </div>
   );
+}
+
+function AdText({ ad, items, active }: { ad: string; items: { id: string; label: string; span: AdSpan | null }[]; active: string }) {
+  const placed = layoutSpans(items.filter((i): i is { id: string; label: string; span: AdSpan } => !!i.span));
+  // A requirement whose passage overlaps another one scrolls to that shared mark.
+  const markFor = new Map<string, string>();
+  for (const it of items) {
+    if (!it.span) continue;
+    const host = placed.find((p) => it.span!.start < p.span.end && it.span!.end > p.span.start);
+    if (host) markFor.set(it.id, host.id);
+  }
+  const activeHost = markFor.get(active) ?? "";
+  const parts: ReactNode[] = [];
+  let pos = 0;
+  for (const p of placed) {
+    if (p.span.start > pos) parts.push(ad.slice(pos, p.span.start));
+    const shared = items.filter((i) => markFor.get(i.id) === p.id);
+    parts.push(
+      <mark
+        key={p.id}
+        data-reqs={shared.map((i) => i.id).join(" ")}
+        title={shared.map((i) => i.label).join("\n")}
+        className={[p.span.how === "closest" ? "closest" : "", activeHost === p.id ? "active" : ""].join(" ").trim() || undefined}
+      >
+        {ad.slice(p.span.start, p.span.end)}
+      </mark>,
+    );
+    pos = p.span.end;
+  }
+  parts.push(ad.slice(pos));
+  return <div className="letter small ad-text">{parts}</div>;
 }
