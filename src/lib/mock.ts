@@ -35,6 +35,12 @@ export function mockRespond(call: LlmCall): string {
       const lines = (m.base_cv ?? "").split("\n").map((l) => l.match(/^\[(B\d+)\]\s?(.*)$/)).filter((x): x is RegExpMatchArray => !!x);
       return JSON.stringify({ name: "Tailored CV", lines: lines.map((x, i) => (i === 1 ? { text: "Target role | Tailored", sources: ["target"] } : { text: x[2], sources: [x[1]] })) });
     }
+    case "adjust": {
+      // Naive: every addition goes, as written, after the CV's last line.
+      const m = JSON.parse(between(call.user, "material") || "{}") as { cv?: string; additions?: { id: string; line: string }[] };
+      const last = (m.cv ?? "").split("\n").filter(Boolean).length;
+      return JSON.stringify({ edits: (m.additions ?? []).map((a) => ({ id: a.id, action: "insert", line: Math.max(1, last), text: a.line })) });
+    }
     case "factcheck":
       return JSON.stringify({ unsupported: [] });
     default:

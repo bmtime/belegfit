@@ -12,6 +12,7 @@ import { shortNames } from "@/lib/master";
 import { MIGRATION_HINT } from "@/lib/runs";
 import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback, TailorResult } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
+import { AdjustPreview } from "./AdjustPreview";
 import { addDays, callApi, callJson, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 import { enqueue, queueAvailable, retryTask, track, useLastDone, useRunning, useTasks } from "./tasks";
 
@@ -169,6 +170,20 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         <div className="panel-info small">
           <span className="spinner" /> {lastTask.label} {lastTask.status === "queued" ? "is waiting its turn" : "is running"} on the server. You can leave this page; it updates by itself when done.
         </div>
+      )}
+
+      {r.injection && r.injection.length > 0 && (
+        <details className="panel-warn small">
+          <summary>
+            <b>This ad contains text aimed at an AI, not at you.</b> Belegfit treated it as data and didn&apos;t follow it, but read the ad yourself
+            before trusting the verdict.
+          </summary>
+          <ul className="tight">
+            {r.injection.map((f, i) => (
+              <li key={i}>{f.kind === "hidden_text" ? f.excerpt : <>&ldquo;{f.excerpt}&rdquo;</>}</li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <DecisionCard job={job} disabled={!!busy} onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })} />
@@ -1166,6 +1181,7 @@ function DecisionCard({ job, disabled, onUse }: { job: Job; disabled: boolean; o
           ))}
         </ol>
       )}
+      {d.kind === "adjust" && d.add.length > 0 && d.cv_id && <AdjustPreview key={job.id} jobId={job.id} cvName={d.cv_name} disabled={disabled} onRecheck={onUse} />}
       {d.kind === "no_tailor" && d.gaps.length > 0 && (
         <div className="small">
           <b>Nothing of yours covers:</b>
@@ -1180,8 +1196,8 @@ function DecisionCard({ job, disabled, onUse }: { job: Job; disabled: boolean; o
           </button>
         )}
         {d.cv_id && d.kind !== "tailor" && (
-          <a className={d.kind === "adjust" ? "btn primary" : "btn"} href={`?tab=cv&cv=${d.cv_id}`}>
-            {d.kind === "adjust" ? `Open ${d.cv_name} to add them` : `Open ${d.cv_name}`}
+          <a className="btn" href={`?tab=cv&cv=${d.cv_id}`}>
+            {d.kind === "adjust" ? `Open ${d.cv_name} to edit by hand` : `Open ${d.cv_name}`}
           </a>
         )}
         {reportOther && (

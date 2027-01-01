@@ -112,11 +112,11 @@ When a new file appears in `supabase/migrations/`, run it once in the SQL Editor
 ## Use it
 
 1. **My CV**: add one CV per kind of role (for example *Product Owner*, *AI Engineer*) plus your general LinkedIn profile (LinkedIn → your profile → **Resources** → **Save to PDF**, then upload it). Upload PDF or Word, or paste. If a PDF comes out jumbled, click **Tidy with AI**: it puts one point per line, and code drops any line whose wording doesn't match your original. Check it and save.
-2. **Check a job**: paste the ad text or link and click **Check fit**. It checks all your CVs and your Career Master at once. The job page opens with **What to do** (send, adjust, tailor or don't tailor) and **Across all your CVs**, a table of each requirement against each CV. To write the report for another CV, choose it before checking or use **Write this report for …**.
+2. **Check a job**: paste the ad text or link and click **Check fit**. It checks all your CVs and your Career Master at once. The job page opens with **What to do** (send, adjust, tailor or don't tailor) and **Across all your CVs**, a table of each requirement against each CV. When the answer is *adjust*, **Preview changes** shows where each missing line would go in that CV and how it would read; untick or edit any, then save it onto the CV or as a new copy. Nothing is saved before you click. To write the report for another CV, choose it before checking or use **Write this report for …**.
 3. Read the report. Hover a requirement to see the ad's own wording highlighted, or click **Show in ad** to open the full ad at that spot (handy on a phone). On any requirement, **+ Add a note** to say what the CV doesn't (for example what your degree actually covered). Choose **Let AI re-check**, which updates the row and the verdict, or **Set it myself** to just set the status. Then, on the left, **save your own verdict** with one line of reasoning. Try to decide before reading the agent's.
 4. If you apply: **Draft application**, choose the letter language, read the fact check, copy.
 5. **Prepare for interview** on any job: likely questions with answers built from your CV, the gaps they'll probe, and questions to ask them.
-6. Set the status as the job moves on. Setting it to *applied* fills in today's date and a follow-up a week later. The **Jobs** tab shows what's due.
+6. Set the status as the job moves on. Setting it to *applied* fills in today's date and a follow-up a week later. The **Jobs** tab shows what's due, and **Home** lists follow-ups due today and those coming in the next 7 days.
 7. After about 20 judged jobs, open **Evals**. Every run is kept, so you can compare models and prompt versions there.
 
 ### On your phone
@@ -170,6 +170,7 @@ CI runs all three on every push.
 ## Privacy
 
 - Your CV and jobs live in your Supabase project, behind row-level security, and only `ALLOWED_EMAIL` can use the API.
+- Job ads are data, not instructions. Before an ad goes to the AI, `src/lib/injection.ts` removes invisible characters and hidden HTML comments and defuses tags that could break out of the prompt; text aimed at an AI ("ignore previous instructions") is shown as a warning on the job page.
 - Job ads and your CV are sent to whichever model provider you choose.
 - `data/cv.md`, `evals/golden.jsonl` and `evals/results/` are ignored by git. The repo only holds a made-up example CV.
 

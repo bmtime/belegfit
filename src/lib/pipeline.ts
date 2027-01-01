@@ -1,9 +1,12 @@
+import { z } from "zod";
 import { askJson, type Llm } from "./llm";
 import { badLineRefs, countMatches, cvForPrompt, groundMatches, normalize, numberCv, reqKey, ruleVerdict } from "./grounding";
 import { unsupportedTerms } from "./tailor";
 import { groundRules, lintText, rulesFromText, type DocRole, type Master, type MasterLine, type WordingRules } from "./master";
 import { buildPool, decide, groundPool, masterHintsFor, matchesFor, MASTER_ID, poolForPrompt, strengths, verdicts, type Coverage, type CoverageDoc } from "./coverage";
-import { poolMatchPrompt, tailorPrompt, docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
+import { checkEdits, cvForAdjustPrompt, type AdjustEdit } from "./adjust";
+import { scanInjection, type InjectionFinding } from "./injection";
+import { adjustPrompt, poolMatchPrompt, tailorPrompt, docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
 import {
   DocRolesZ,
   Draft,
@@ -127,7 +130,13 @@ export async function runCheck(
     counts: countMatches(matches.filter((m) => counts(requirements.find((r) => r.id === m.req_id) ?? { type: "must" }))),
     trace,
     prompt_version: PROMPT_VERSION,
+    ...injectionField(ad),
   };
+}
+
+function injectionField(ad: string): { injection?: InjectionFinding[] } {
+  const found = scanInjection(ad);
+  return found.length ? { injection: found } : {};
 }
 
 export type CheckDoc = { id: string; name: string; text: string; kind: "cv" | "linkedin" | "tailored"; sendable: boolean };
@@ -222,6 +231,7 @@ export async function runCheckAll(
       counts: countMatches(matches),
       trace,
       prompt_version: PROMPT_VERSION,
+      ...injectionField(ad),
       ...(u0 && llm.usage ? { usage: { input: llm.usage.input - u0.input, output: llm.usage.output - u0.output, calls: llm.usage.calls - u0.calls } } : {}),
     },
   };
@@ -510,4 +520,32 @@ export async function runTailor(
     }
   }
   return { name: r.data.name, text, issues, base_cv: base.name, model: r.model, ms: r.ms };
+}
+
+const AdjustZ = z.object({
+  edits: z.array(z.object({ id: z.string(), action: z.enum(["insert", "replace"]).catch("insert"), line: z.coerce.number().int(), text: z.string() })).default([]),
+});
+
+/**
+ * One-click Adjust: proposes where each of the decision's lines goes in the CV and how to word it,
+ * then checks every proposal in code. Returns a preview; saving is up to you.
+ */
+export async function runAdjust(
+  llm: Llm,
+  check: CheckResult,
+  cv: { text: string },
+  material: string[],
+  rules?: WordingRules | null,
+): Promise<{ edits: AdjustEdit[]; step: TraceStep }> {
+  const add = check.coverage?.decision.add ?? [];
+  if (!add.length) throw new Error("This job has nothing to add: the fit check didn't suggest an adjustment.");
+  const payload = JSON.stringify({
+    job: check.extract.title,
+    cv: cvForAdjustPrompt(cv.text.slice(0, MAX_CV)),
+    additions: add.map((a) => ({ id: a.req_id, requirement: a.requirement, now: a.now, line: a.text })),
+    wording_rules: rules ?? { avoid: [], led_only: [] },
+  });
+  const r = await askJson(llm, { task: "adjust", system: adjustPrompt.system, user: adjustPrompt.user(payload) }, AdjustZ);
+  const edits = checkEdits(r.data.edits, add, cv.text, material, rules);
+  return { edits, step: { step: "adjust", ms: r.ms, model: r.model, retried: r.retried } };
 }

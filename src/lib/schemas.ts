@@ -97,6 +97,8 @@ export type CheckResult = {
   usage?: { input: number; output: number; calls: number };
   /** Set on runs made by Evals' model comparison: the job itself wasn't changed. */
   comparison?: boolean;
+  /** Text in the ad that looks aimed at an AI rather than a person (checked in code). */
+  injection?: import("./injection").InjectionFinding[];
 };
 
 export type Lint = { kind: "avoid" | "led"; match: string; reason: string; instead?: string; excerpt: string; where: string };

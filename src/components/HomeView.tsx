@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { isMissingSchema } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
+import { dueLabel, followUpBuckets } from "@/lib/followups";
 import type { Job } from "@/lib/types";
 import { addDays, fmtDate, fmtDay, today } from "./api";
 
@@ -29,9 +30,7 @@ export function HomeView({ jobs, onOpen, go }: { jobs: Job[]; onOpen: (id: strin
   const agree = judged.filter((j) => j.my_verdict === j.agent_verdict).length;
   const count = (s: Job["status"]) => jobs.filter((j) => j.status === s).length;
   const thisWeek = jobs.filter((j) => j.created_at.slice(0, 10) >= weekAgo).length;
-  const followUps = jobs
-    .filter((j) => j.follow_up_at && j.follow_up_at <= t && (j.status === "applied" || j.status === "interview"))
-    .sort((a, b) => (a.follow_up_at ?? "").localeCompare(b.follow_up_at ?? ""));
+  const { due: followUps, soon: followSoon } = followUpBuckets(jobs, t);
   const toDecide = jobs.filter((j) => j.status === "saved" && j.agent_verdict && j.agent_verdict !== "skip").slice(0, 5);
   const noVerdict = jobs.filter((j) => j.agent_verdict && !j.my_verdict).length;
 
@@ -114,7 +113,7 @@ export function HomeView({ jobs, onOpen, go }: { jobs: Job[]; onOpen: (id: strin
         <div className="kpis home-kpis">
           <Stat label="Jobs checked" value={jobs.length} sub={`${thisWeek} this week`} onClick={() => go("jobs")} />
           <Stat label="Applied" value={count("applied") + count("interview") + count("offer") + count("rejected")} sub={`${count("interview")} interviewing · ${count("offer")} offer${count("offer") === 1 ? "" : "s"}`} onClick={() => go("jobs")} />
-          <Stat label="Follow-ups due" value={followUps.length} sub={followUps.length ? "see below" : "nothing due"} onClick={() => go("jobs")} warn={followUps.length > 0} />
+          <Stat label="Follow-ups due" value={followUps.length} sub={followUps.length ? "see below" : followSoon.length ? `${followSoon.length} later this week` : "nothing due"} onClick={() => go("jobs")} warn={followUps.length > 0} />
           <Stat
             label="Agent agrees with you"
             value={judged.length ? `${Math.round((agree / judged.length) * 100)}%` : "—"}
@@ -124,12 +123,19 @@ export function HomeView({ jobs, onOpen, go }: { jobs: Job[]; onOpen: (id: strin
         </div>
       )}
 
-      {(followUps.length > 0 || toDecide.length > 0) && (
+      {(followUps.length > 0 || followSoon.length > 0 || toDecide.length > 0) && (
         <div className="row">
           {followUps.length > 0 && (
             <div className="panel-warn" style={{ flex: "1 1 320px" }}>
               <b>Follow up today</b>
-              <JobList jobs={followUps} onOpen={onOpen} meta={(j) => `due ${fmtDay(j.follow_up_at!)}${j.applied_at ? ` · applied ${fmtDay(j.applied_at)}` : ""}`} />
+              <JobList jobs={followUps} onOpen={onOpen} meta={(j) => `${dueLabel(j.follow_up_at!, t)}${j.applied_at ? ` · applied ${fmtDay(j.applied_at)}` : ""}`} />
+            </div>
+          )}
+          {followSoon.length > 0 && (
+            <div className="card" style={{ flex: "1 1 320px" }}>
+              <b>Follow-ups this week</b>
+              <div className="muted small">Applications to chase in the next 7 days.</div>
+              <JobList jobs={followSoon} onOpen={onOpen} meta={(j) => `${dueLabel(j.follow_up_at!, t)} · ${fmtDay(j.follow_up_at!)}${j.applied_at ? ` · applied ${fmtDay(j.applied_at)}` : ""}`} />
             </div>
           )}
           {toDecide.length > 0 && (

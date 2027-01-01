@@ -1,3 +1,5 @@
+import { defuseTags, forPrompt } from "./injection";
+
 /** Change this whenever you edit a prompt, so eval runs can be compared. */
 export const PROMPT_VERSION = "v7";
 
@@ -25,7 +27,7 @@ Rules:
 - Write "text" in English, even if the ad is in German, French or Italian.
 - "source" is the shortest passage of the ad that states this requirement, copied exactly as written, in the ad's own language. Don't translate, fix or shorten words inside it. It is checked against the ad.
 - Use "" for unknown fields. Ids are r1, r2, ... in order.`,
-  user: (ad: string) => `<job_ad>\n${ad}\n</job_ad>`,
+  user: (ad: string) => `<job_ad>\n${forPrompt(ad)}\n</job_ad>`,
 };
 
 export const matchPrompt = {
@@ -40,7 +42,7 @@ Rules:
 - For "missing", use cv_lines [] and quote "".
 - "note": one short sentence on why. Be strict: when in doubt, choose the lower status.`,
   user: (requirementsJson: string, cv: string) =>
-    `<requirements>\n${requirementsJson}\n</requirements>\n<cv>\n${cv}\n</cv>`,
+    `<requirements>\n${defuseTags(requirementsJson)}\n</requirements>\n<cv>\n${cv}\n</cv>`,
 };
 
 export const poolMatchPrompt = {
@@ -56,7 +58,7 @@ Rules:
 - "matched": the line clearly shows it. "partial": related evidence but weaker (shorter, different title, adjacent domain).
 - For items of type "duty", find lines showing the candidate has done similar work.
 - "note": one short sentence on the overall picture. Be strict: when in doubt, choose the lower strength.`,
-  user: (requirementsJson: string, pool: string) => `<requirements>\n${requirementsJson}\n</requirements>\n<cv>\n${pool}\n</cv>`,
+  user: (requirementsJson: string, pool: string) => `<requirements>\n${defuseTags(requirementsJson)}\n</requirements>\n<cv>\n${pool}\n</cv>`,
 };
 
 export const verdictPrompt = {
@@ -73,7 +75,7 @@ Rules:
 - "dont_claim": things the candidate might be tempted to claim but the evidence does not support. Be specific.
 - "questions_to_ask": up to 3 questions worth asking the recruiter that would change the verdict.
 - Each list has at most 4 items, each under 20 words.`,
-  user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
+  user: (payload: string) => `<evidence>\n${defuseTags(payload)}\n</evidence>`,
 };
 
 export const draftPrompt = {
@@ -113,7 +115,7 @@ Rules:
 - "weak_spots": up to 3 gaps the interviewer will probe, each with an honest way to answer. Never suggest overstating.
 - "ask_them": 3 to 5 sharp questions for the candidate to ask, specific to this role.
 - Write in English, plainly. No filler.`,
-  user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
+  user: (payload: string) => `<evidence>\n${defuseTags(payload)}\n</evidence>`,
 };
 
 export const tidyCvPrompt = {
@@ -137,7 +139,7 @@ You also get "candidate_notes": the candidate's own clarifications on some requi
 - When "fixed_by_candidate" is true, use the candidate's status for that row as final.
 - You may also get "career_master_evidence": lines from the candidate's own private record of their work, each checked to be really in it. Treat it like a note: it is true about the candidate, so it can raise a row's status, but employers only see the CV, so add "Only if your CV or letter says so: …" to "dont_claim" when the CV lacks it.
 - Also return "rows": one entry for each requirement that has a note, with its "req_id", the "status" you now give it (matched, partial or missing) taking the note into account, and a one-sentence "reason". Be honest: a note that adds nothing relevant keeps the status.`,
-  user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
+  user: (payload: string) => `<evidence>\n${defuseTags(payload)}\n</evidence>`,
 };
 
 export const masterRulesPrompt = {
@@ -181,5 +183,19 @@ Rules:
 - Every line except blanks and the headline lists the lines it comes from in "sources" (e.g. ["B14"], ["M22", "C3-9"]). Every number, tool, name and result must appear in a cited line. Nothing else.
 - Follow the wording rules: never write a phrase listed under "avoid"; use "led" only for the projects listed under "led_only".
 - About two pages: 35 to 55 lines.`,
-  user: (payload: string) => `<material>\n${payload}\n</material>`,
+  user: (payload: string) => `<material>\n${defuseTags(payload)}\n</material>`,
+};
+
+export const adjustPrompt = {
+  system: `You edit a job seeker's CV for one job by adding a few lines they already have elsewhere. ${DATA_RULE}
+You get: the job title; "cv", their CV with non-blank lines numbered [1], [2]...; "additions", each with an id, the job requirement it covers, whether the CV covers it "partial"ly or is "missing" it, and "line", the fact from their own material; and "wording_rules".
+Return JSON only:
+{"edits": [{"id": string, "action": "insert" | "replace", "line": number, "text": string}]}
+Rules:
+- One edit per addition, using its id.
+- Put each under the employer or section where that work happened. "insert" adds a new line after line "line". "replace" rewrites line "line" and is only for a CV line that already says part of the same thing; the new text must keep what that line said.
+- Never replace a name, contact line, section heading, job title, employer or date line.
+- "text": the addition's fact, worded like the CV's other points (tense, length, style), without a bullet marker. Keep every fact; add no new number, tool, name, result or claim.
+- Follow the wording rules: never write a phrase listed under "avoid"; use "led" only for the projects listed under "led_only".`,
+  user: (payload: string) => `<material>\n${defuseTags(payload)}\n</material>`,
 };
