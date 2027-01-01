@@ -210,7 +210,7 @@ export function availableModels(): ModelChoice[] {
   const def = process.env.LLM_PROVIDER ?? "gemini";
   const out: { id: string; label: string }[] = [];
   if (process.env.AZURE_OPENAI_ENDPOINT && process.env.AZURE_OPENAI_API_KEY) {
-    for (const d of azureDeployments()) out.push({ id: `azure:${d}`, label: `${d} (Azure)` });
+    for (const d of azureDeployments()) out.push({ id: `azure:${d}`, label: d });
   }
   if (process.env.GEMINI_API_KEY && process.env.GEMINI_MODEL) out.push({ id: "gemini", label: `${process.env.GEMINI_MODEL} (Gemini)` });
   if (process.env.OLLAMA_MODEL) out.push({ id: "ollama", label: `${process.env.OLLAMA_MODEL} (Ollama)` });

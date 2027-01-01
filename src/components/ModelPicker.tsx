@@ -34,7 +34,7 @@ export function ModelPicker() {
         {models.map((m) => (
           <option key={m.id} value={m.id}>
             {m.label}
-            {m.isDefault ? " · default" : ""}
+
           </option>
         ))}
       </select>
