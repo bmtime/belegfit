@@ -4,6 +4,7 @@ import { findUrl } from "@/lib/extract-ad";
 import { supabase } from "@/lib/supabase-client";
 import type { Job } from "@/lib/types";
 import { callApi, callJson } from "./api";
+import { track } from "./tasks";
 
 export type Incoming = { text?: string; url?: string; from: "share" | "bookmark" };
 
@@ -87,7 +88,12 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
     setBusy("check");
     setError("");
     try {
-      const { job } = await callApi("/api/check", { ad, url: link || undefined, cvId: cvId || undefined });
+      const firstLine = ad.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 60);
+      const { job } = await track("Fit check", callApi("/api/check", { ad, url: link || undefined, cvId: cvId || undefined }), {
+        detail: firstLine,
+        kind: "rerun",
+        jobOf: (r) => r.job.id,
+      });
       setAd("");
       setUrl("");
       setNote("");

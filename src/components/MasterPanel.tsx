@@ -5,6 +5,7 @@ import type { MasterRow } from "@/lib/master-db";
 import { MIGRATION_HINT } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
 import { callJson, parseFile } from "./api";
+import { track } from "./tasks";
 
 export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | null; missingTable: boolean; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState<"" | "upload" | "compare" | "save">("");
@@ -18,7 +19,7 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
     setNote("");
     try {
       const p = await parseFile(f);
-      await callJson("/api/master/import", { text: p.text });
+      await track("Reading your Career Master", callJson("/api/master/import", { text: p.text }));
       await onChange();
       setNote("Read your Career Master. Check the points waiting for your OK and the wording rules below.");
     } catch (e) {
@@ -43,7 +44,7 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
     setBusy("compare");
     setError("");
     try {
-      await callJson<{ report: ConsistencyReport }>("/api/master/consistency", {});
+      await track("Comparing CVs with your Master", callJson<{ report: ConsistencyReport }>("/api/master/consistency", {}));
       await onChange();
     } catch (e) {
       setError((e as Error).message);

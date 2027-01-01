@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase-client";
 import type { Job, Run } from "@/lib/types";
@@ -11,6 +11,7 @@ import { HomeView } from "@/components/HomeView";
 import { JobsView } from "@/components/JobsView";
 import { HowView } from "@/components/HowView";
 import { ModelPicker } from "@/components/ModelPicker";
+import { NotificationCenter } from "@/components/NotificationCenter";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
 
@@ -52,6 +53,8 @@ export default function Home() {
   const [error, setError] = useState("");
   const [incoming, setIncoming] = useState<Incoming | null>(null);
   const [jobsLoaded, setJobsLoaded] = useState(false);
+  const viewRef = useRef<View>("home");
+  viewRef.current = view;
 
   const go = useCallback((v: View, id: string | null = null, opts: { replace?: boolean } = {}) => {
     setView(v);
@@ -164,6 +167,7 @@ export default function Home() {
               {label}
             </button>
           ))}
+          <NotificationCenter onOpenJob={(id) => open(id)} />
           <ModelPicker />
           <button className="tab" onClick={() => supabase().auth.signOut()}>
             Sign out
@@ -178,7 +182,8 @@ export default function Home() {
             incoming={incoming}
             onDone={(j) => {
               upsertJob(j);
-              open(j.id);
+              // Only jump to the report if you're still waiting on this page.
+              if (viewRef.current === "check") open(j.id);
             }}
           />
         )}

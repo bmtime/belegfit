@@ -5,6 +5,7 @@ import { isMissingSchema, MIGRATION_HINT } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
 import type { Cv } from "@/lib/types";
 import { callJson } from "./api";
+import { track } from "./tasks";
 import { CvPreview } from "./CvPreview";
 import { MasterPanel } from "./MasterPanel";
 import { lintText, shortNames, type WordingRules } from "@/lib/master";
@@ -313,7 +314,7 @@ function CvEditor({
     setError("");
     setNote("");
     try {
-      const r = await callJson<{ text: string; dropped: string[] }>("/api/tidy-cv", { text });
+      const r = await track("Tidy with AI", callJson<{ text: string; dropped: string[] }>("/api/tidy-cv", { text }), { detail: name || undefined });
       setUndo(text);
       setText(r.text);
       setDropped(r.dropped);

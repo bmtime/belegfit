@@ -10,12 +10,16 @@ import { MIGRATION_HINT } from "@/lib/runs";
 import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
 import { addDays, callApi, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
+import { track, useRunning } from "./tasks";
 
 const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
 
 export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Run[]; onChange: (j: Job) => void; onDeleted: () => void }) {
   const r = job.check_result;
-  const [busy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare" | "reassess">("");
+  const [localBusy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare" | "reassess">("");
+  // Still running from before you left the page? Keep its button busy.
+  const running = useRunning(job.id);
+  const busy = (localBusy || running?.kind || "") as typeof localBusy;
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<{ id: string; top: number; left: number; width: number; above: boolean } | null>(null);
   const [adOpen, setAdOpen] = useState(false);
@@ -59,8 +63,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   async function run(kind: "rerun" | "draft" | "interview" | "compare" | "reassess", fn: () => Promise<{ job: Job }>) {
     setBusy(kind);
     setError("");
+    const labels = { rerun: "Fit check", draft: "Application drafts", interview: "Interview prep", compare: "Comparing your CVs", reassess: "Re-check with your notes" };
     try {
-      onChange((await fn()).job);
+      onChange((await track(labels[kind], fn(), { detail: job.title ?? undefined, jobId: job.id, kind })).job);
     } catch (e) {
       setError((e as Error).message);
     } finally {
