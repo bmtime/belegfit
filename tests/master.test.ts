@@ -244,3 +244,32 @@ describe("starting CV for a tailored CV", async () => {
     expect(pickBaseCv(reqs, [cvs[0]])?.cv.id).toBe("li");
   });
 });
+
+import { planRechecks } from "../src/lib/cv-fit";
+describe("planning re-checks", () => {
+  const reqs = [{ id: "r1", text: "Backlog management in Jira", type: "must" as const }, { id: "r2", text: "Machine learning products", type: "nice" as const }];
+  const cvs = [
+    { id: "po", name: "Technical Product Owner", text: "Backlog management in Jira, machine learning products" },
+    { id: "se", name: "Solutions Engineer", text: "Workshops with partners" },
+    { id: "li", name: "LinkedIn", text: "Backlog management in Jira, machine learning products" },
+  ];
+  const job = (o: object) => ({ id: "j", status: "saved", cv_id: "po", check_result: { extract: { requirements: reqs }, trace: [{ step: "career master" }] }, ...o }) as never;
+  it("leaves a good, current report alone", () => {
+    expect(planRechecks([job({})], cvs, true)[0]).toMatchObject({ pick: false, reasons: [] });
+  });
+  it("suggests a closer CV, never LinkedIn", () => {
+    const p = planRechecks([job({ cv_id: "se" })], cvs, true)[0];
+    expect(p.cv.id).toBe("po");
+    expect(p.pick).toBe(true);
+  });
+  it("flags a deleted CV and a report without the Master, but doesn't tick closed jobs", () => {
+    const p = planRechecks([job({ cv_id: "gone", status: "rejected", check_result: { extract: { requirements: reqs }, trace: [] } })], cvs, true)[0];
+    expect(p.reasons).toEqual(["its CV was deleted", "made without your Career Master"]);
+    expect(p.pick).toBe(false);
+  });
+  it("keeps the same CV when only the Master is missing", () => {
+    const p = planRechecks([job({ check_result: { extract: { requirements: reqs }, trace: [] } })], cvs, true)[0];
+    expect(p.cv.id).toBe("po");
+    expect(p.reasons).toEqual(["made without your Career Master"]);
+  });
+});

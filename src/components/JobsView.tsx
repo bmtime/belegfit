@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { suggestCv, type CvLite } from "@/lib/cv-fit";
+import { planRechecks, suggestCv, type CvLite, type RecheckPlan } from "@/lib/cv-fit";
 import { reqKey } from "@/lib/grounding";
 import { supabase } from "@/lib/supabase-client";
 import { STATUSES, type Job, type JobStatus } from "@/lib/types";
-import { fmtDate, fmtDay, today } from "./api";
-import { useTasks } from "./tasks";
+import { callApi, fmtDate, fmtDay, today } from "./api";
+import { track, useTasks } from "./tasks";
 
 const ORDER: JobStatus[] = ["saved", "applied", "interview", "offer", "rejected", "skipped"];
 type Verdict = "apply" | "stretch" | "skip";
@@ -35,7 +35,7 @@ function mustMissing(j: Job): string[] {
 
 const modelName = (m: string | null) => (m ? m.replace(/^(azure|gemini|ollama):/, "") : "");
 
-export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
+export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id: string) => void; onRefresh?: () => void }) {
   const [filter, setFilter] = useState<JobStatus | "all">("all");
   const [verdict, setVerdict] = useState<Verdict | "all">("all");
   const [q, setQ] = useState("");
@@ -47,7 +47,13 @@ export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) =
       .from("cvs")
       .select("id, name, text")
       .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((c) => c.text.trim())));
+    supabase()
+      .from("career_master")
+      .select("user_id")
+      .maybeSingle()
+      .then(({ data }) => setHasMaster(!!data));
   }, []);
+  const [hasMaster, setHasMaster] = useState(false);
 
   const t = today();
   const due = jobs
@@ -92,6 +98,8 @@ export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) =
           )}
         </p>
       </div>
+
+      {jobs.length > 0 && cvs.length > 0 && <Recheck jobs={jobs} cvs={cvs} hasMaster={hasMaster} onOpen={onOpen} onRefresh={onRefresh} />}
 
       {due.length > 0 && (
         <div className="panel-warn">
@@ -289,6 +297,186 @@ function CvUsed({ job, cvs }: { job: Job; cvs: CvLite[] }) {
           </span>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Re-check several jobs, each with the CV that fits it best, one after another. */
+export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job[]; cvs: CvLite[]; hasMaster: boolean; onOpen: (id: string) => void; onRefresh?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const plan = useMemo(() => planRechecks(jobs, cvs, hasMaster), [jobs, cvs, hasMaster]);
+  const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
+  const [choice, setChoice] = useState<Record<string, string>>({});
+  const [run, setRun] = useState<{ ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string>; stopped: boolean } | null>(null);
+  const [stop, setStop] = useState(false);
+  const stopRef = useMemo(() => ({ v: false }), []);
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const due = plan.filter((p) => p.pick).length;
+  const sel = (p: RecheckPlan) => (picked ? !!picked[p.jobId] : p.pick);
+  const cvOf = (p: RecheckPlan) => cvs.find((c) => c.id === choice[p.jobId]) ?? p.cv;
+  const running = !!run && run.done.length + Object.keys(run.failed).length < run.ids.length && !run.stopped;
+
+  async function start() {
+    const rows = plan.filter(sel);
+    if (!rows.length) return;
+    stopRef.v = false;
+    setStop(false);
+    const state = {
+      ids: rows.map((r) => r.jobId),
+      done: [] as string[],
+      failed: {} as Record<string, string>,
+      before: Object.fromEntries(rows.map((r) => [r.jobId, bestVerdict(byId.get(r.jobId)!)])),
+      cv: Object.fromEntries(rows.map((r) => [r.jobId, cvOf(r).name])),
+      stopped: false,
+    };
+    setRun({ ...state });
+    // One at a time, so the model's rate limit isn't hit and each result shows up as it lands.
+    for (const r of rows) {
+      if (stopRef.v) {
+        state.stopped = true;
+        setRun({ ...state });
+        break;
+      }
+      const j = byId.get(r.jobId)!;
+      const cv = cvOf(r);
+      try {
+        await track("Fit check", callApi("/api/check", { ad: j.ad, url: j.url ?? undefined, jobId: j.id, cvId: cv.id }), {
+          detail: `${j.title || "Untitled role"} · ${cv.name}`,
+          jobId: j.id,
+          kind: "rerun",
+        });
+        state.done.push(j.id);
+      } catch (e) {
+        state.failed[j.id] = (e as Error)?.message ?? "Failed";
+      }
+      setRun({ ...state, done: [...state.done], failed: { ...state.failed } });
+      onRefresh?.();
+    }
+  }
+
+  if (!plan.length) return null;
+  if (!open && !run)
+    return (
+      <div className="recheck-bar">
+        <span>
+          {due > 0 ? (
+            <>
+              <b>{due} job{due === 1 ? "" : "s"}</b> would likely change with your current CVs and Career Master.
+            </>
+          ) : (
+            <>Your reports are up to date with your CVs and Career Master.</>
+          )}
+        </span>
+        <button className="btn" onClick={() => setOpen(true)}>
+          Re-check with best CVs
+        </button>
+      </div>
+    );
+
+  return (
+    <div className="card recheck">
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+        <h2 style={{ margin: 0 }}>Re-check with best CVs</h2>
+        {!running && (
+          <button className="linkish small" onClick={() => { setOpen(false); setRun(null); }}>
+            Close
+          </button>
+        )}
+      </div>
+      <p className="muted small" style={{ margin: 0 }}>
+        Each ticked job gets a full new fit check with the CV shown, including your Career Master. The CV is picked by Compare my CVs if you ran it, else by a quick keyword estimate; LinkedIn and tailored CVs aren&apos;t picked, but you can choose them. Your notes stay. Jobs run one at a time, about a minute or two each, and you can leave this page.
+      </p>
+      <div className="scroll">
+        <table className="t">
+          <thead>
+            <tr>
+              <th style={{ width: 30 }} />
+              <th>Job</th>
+              <th>Now</th>
+              <th>Re-check with</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.map((p) => {
+              const j = byId.get(p.jobId)!;
+              const used = cvs.find((c) => c.id === j.cv_id);
+              const v = bestVerdict(j);
+              const st = run?.ids.includes(p.jobId) ? (run.failed[p.jobId] ? "failed" : run.done.includes(p.jobId) ? "done" : run.stopped ? "stopped" : "waiting") : null;
+              const was = run?.before[p.jobId];
+              return (
+                <tr key={p.jobId}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Re-check ${j.title}`}
+                      checked={sel(p)}
+                      disabled={!!run}
+                      onChange={(e) => setPicked({ ...Object.fromEntries(plan.map((x) => [x.jobId, sel(x)])), [p.jobId]: e.target.checked })}
+                    />
+                  </td>
+                  <td>
+                    <button className="linkish" onClick={() => onOpen(j.id)} style={{ textAlign: "left" }}>
+                      {j.title || "Untitled role"}
+                    </button>
+                    <div className="muted small">{[j.company, j.status].filter(Boolean).join(" · ")}</div>
+                  </td>
+                  <td className="small">
+                    {st === "done" && was !== undefined ? (
+                      <>
+                        <span className="muted">{was ?? "–"}</span> → <b className={v ? `v-${v}` : ""}>{v ?? "–"}</b>
+                      </>
+                    ) : (
+                      <b className={v ? `v-${v}` : ""}>{v ?? "–"}</b>
+                    )}
+                    <div className="muted">{used ? used.name : j.cv_name ? `${j.cv_name} (deleted)` : "no CV"}</div>
+                  </td>
+                  <td className="small">
+                    {run ? (
+                      <>
+                        {run.cv[p.jobId] ?? cvOf(p).name}
+                        {st && <div className={st === "failed" ? "err-text" : "muted"}>{st === "failed" ? run.failed[p.jobId] : st === "waiting" ? (run.done.length + Object.keys(run.failed).length === run.ids.indexOf(p.jobId) ? "checking…" : "waiting") : st}</div>}
+                      </>
+                    ) : (
+                      <select value={cvOf(p).id} onChange={(e) => setChoice({ ...choice, [p.jobId]: e.target.value })} aria-label="CV to use" style={{ width: "auto", maxWidth: 220 }}>
+                        {cvs.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td className="small muted">{p.reasons.length ? p.reasons.join("; ") : "up to date"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        {!run && (
+          <button className="btn primary" disabled={!plan.some(sel)} onClick={start}>
+            Re-check {plan.filter(sel).length} job{plan.filter(sel).length === 1 ? "" : "s"}
+          </button>
+        )}
+        {running && (
+          <>
+            <span className="muted small">
+              {run!.done.length + Object.keys(run!.failed).length} of {run!.ids.length} done
+            </span>
+            <button className="btn" disabled={stop} onClick={() => { stopRef.v = true; setStop(true); }}>
+              {stop ? "Stopping after this one…" : "Stop after this one"}
+            </button>
+          </>
+        )}
+        {run && !running && (
+          <span className="small">
+            {run.done.length} re-checked{Object.keys(run.failed).length ? `, ${Object.keys(run.failed).length} failed` : ""}
+            {run.stopped ? ", stopped early" : ""}. Verdicts show before → after.
+          </span>
+        )}
+      </div>
     </div>
   );
 }
