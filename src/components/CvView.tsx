@@ -536,7 +536,7 @@ function SourceCheck({ text, sources }: { text: string; sources: string[] }) {
 /** Download this CV as Word or PDF in a template, and open the original file you uploaded. */
 export function Downloads({ text, cvName, file, onFileSaved }: { text: string; cvName: string; file: { id: string; path: string | null; name: string | null; supported: boolean } | null; onFileSaved?: () => void }) {
   const [tpl, setTpl] = useState<TemplateId>("modern");
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(true);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const attach = useRef<HTMLInputElement>(null);
@@ -587,16 +587,27 @@ export function Downloads({ text, cvName, file, onFileSaved }: { text: string; c
   return (
     <div className="card downloads">
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <b style={{ marginRight: 4 }}>Download</b>
-        <select value={tpl} onChange={(e) => setTpl(e.target.value as TemplateId)} aria-label="Template" style={{ width: "auto" }}>
+        <b style={{ marginRight: 4 }}>Review and download</b>
+        <div className="tpl-pick" role="radiogroup" aria-label="Template">
           {TEMPLATES.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.label}: {t.hint}
-            </option>
+            <button key={t.id} role="radio" aria-checked={tpl === t.id} className={tpl === t.id ? "pill on" : "pill"} title={t.hint} onClick={() => { setTpl(t.id); setPreview(true); }}>
+              {t.label}
+            </button>
           ))}
-        </select>
+        </div>
         <button className="btn" onClick={() => setPreview((p) => !p)}>
-          {preview ? "Hide preview" : "Preview"}
+          {preview ? "Hide preview" : "Show preview"}
+        </button>
+        <button
+          className="btn"
+          onClick={() => {
+            const w = window.open("", "_blank");
+            if (!w) return setMsg("Your browser blocked the new window. Allow pop-ups for Belegfit and try again.");
+            w.document.write(toHtml(doc, tpl, base));
+            w.document.close();
+          }}
+        >
+          Full size
         </button>
         <button className="btn primary" disabled={!!busy} onClick={word}>
           {busy === "word" ? "Making…" : "Word (.docx)"}
@@ -626,7 +637,10 @@ export function Downloads({ text, cvName, file, onFileSaved }: { text: string; c
             </button>
           </>
         )}
-        <span>PDF opens a print page: choose &ldquo;Save as PDF&rdquo;. The file is named {base}.</span>
+        <span>
+          {TEMPLATES.find((x) => x.id === tpl)?.hint}. PDF opens a print page: choose &ldquo;Save as PDF&rdquo;. Word matches this preview closely; fonts may
+          differ slightly. Files are named {base}.
+        </span>
       </div>
       {msg && <div className="small" style={{ color: "var(--accent-ink)" }}>{msg}</div>}
       {preview && <iframe title="Preview" className="cv-preview-frame" srcDoc={toHtml(doc, tpl, base)} />}

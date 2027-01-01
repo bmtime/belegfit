@@ -55,7 +55,7 @@ describe("CV export", () => {
     expect(fileBase(doc, "Technical Product Owner")).toBe("Alex_Example_CV_Technical_Product_Owner");
   });
   it("makes a Word file and a print page for each template", async () => {
-    for (const t of ["modern", "classic", "compact"] as const) {
+    for (const t of ["modern", "classic", "compact", "two-column"] as const) {
       const blob = await toDocx(doc, t);
       expect(blob.size).toBeGreaterThan(5000);
       const html = toHtml(doc, t, "x");

@@ -4,9 +4,10 @@
  */
 import { cleanText, structureCv } from "./cv-structure";
 
-export type TemplateId = "classic" | "modern" | "compact";
+export type TemplateId = "classic" | "modern" | "compact" | "two-column";
 export const TEMPLATES: { id: TemplateId; label: string; hint: string }[] = [
   { id: "modern", label: "Modern", hint: "Clean sans-serif, blue headings" },
+  { id: "two-column", label: "Two columns", hint: "Sidebar with contact, skills, education and languages" },
   { id: "classic", label: "Classic", hint: "Serif, centred name, ruled headings" },
   { id: "compact", label: "Compact", hint: "Smaller type and spacing, fits more on two pages" },
 ];
@@ -66,6 +67,22 @@ export function fileBase(doc: CvDoc, cvName: string): string {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const CSS: Record<TemplateId, string> = {
+  "two-column": `
+    body { font-family: "Inter", "Helvetica Neue", Arial, sans-serif; color: #1f2430; font-size: 10pt; line-height: 1.4; }
+    header { margin-bottom: 10pt; }
+    h1 { font-size: 22pt; margin: 0; letter-spacing: -.01em; }
+    .headline { color: #1f4fd1; font-weight: 600; margin-top: 2pt; }
+    .cols { display: grid; grid-template-columns: 31% 1fr; gap: 0 16pt; align-items: start; }
+    aside { background: #f1f4fa; padding: 10pt 11pt; border-radius: 4pt; font-size: 9.2pt; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    aside section + section { margin-top: 11pt; }
+    aside .contact div { margin-bottom: 3pt; overflow-wrap: anywhere; }
+    aside .group { margin-bottom: 5pt; } aside .group b { display: block; }
+    aside .chips span { display: block; }
+    h2 { font-size: 9.5pt; text-transform: uppercase; letter-spacing: .08em; color: #1f4fd1; margin: 0 0 5pt; padding-bottom: 2pt; border-bottom: 1px solid #c9d4f2; }
+    main h2 { margin-top: 12pt; } main section:first-child h2 { margin-top: 0; }
+    .entry { margin: 0 0 7pt; } .row { display: flex; justify-content: space-between; gap: 10pt; }
+    .t { font-weight: 600; } .d { color: #555; white-space: nowrap; font-size: 9pt; } .sub { color: #444; }
+    ul { margin: 3pt 0 0; padding-left: 13pt; } li { margin: 0 0 2pt; }`,
   modern: `
     body { font-family: "Inter", "Helvetica Neue", Arial, sans-serif; color: #1f2430; font-size: 10.5pt; line-height: 1.42; }
     h1 { font-size: 22pt; margin: 0; letter-spacing: -.01em; }
@@ -111,6 +128,37 @@ export function toHtml(doc: CvDoc, t: TemplateId, title: string): string {
       ${s.lines.map((l) => `<p style="margin:0 0 4pt">${esc(l)}</p>`).join("")}
       ${s.chips.length ? `<div class="chips">${s.chips.map(esc).join(" · ")}</div>` : ""}
     </section>`;
+  const head = (extra = "") => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+    @page { size: A4; margin: 16mm 17mm; }
+    html, body { margin: 0; } body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    section { break-inside: auto; } .entry .row, .entry .sub { break-after: avoid; } li { break-inside: avoid; } h2 { break-after: avoid; }
+    @media screen { body { max-width: 176mm; margin: 14mm auto; } }
+    ${CSS[t]}${extra}
+  </style></head><body>`;
+  if (t === "two-column") {
+    const side = doc.sections.filter((x) => isSidebar(x.title));
+    const main = doc.sections.filter((x) => !isSidebar(x.title));
+    const sideSec = (x: DocSection) => `<section><h2>${esc(x.title)}</h2>
+      ${x.groups.map((g) => `<div class="group"><b>${esc(g.label)}</b>${esc(g.text)}</div>`).join("")}
+      ${x.entries.map((e) => `<div class="entry"><div class="t">${esc(e.title)}</div>${e.subtitle ? `<div class="sub">${esc(e.subtitle)}</div>` : ""}${e.dates ? `<div class="d">${esc(e.dates)}</div>` : ""}${e.bullets.map((b) => `<div>${esc(b)}</div>`).join("")}</div>`).join("")}
+      ${x.lines.map((l) => `<p style="margin:0 0 4pt">${esc(l)}</p>`).join("")}
+      ${x.chips.length ? `<div class="chips">${x.chips.flatMap((c) => c.split(/\s*[|·]\s*/)).map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}
+    </section>`;
+    const contact = doc.contact.flatMap((c) => c.split(/\s*[|·]\s*/)).filter(Boolean);
+    return `${head()}
+      <header><h1>${esc(doc.name)}</h1>${doc.headline ? `<div class="headline">${esc(doc.headline)}</div>` : ""}</header>
+      <div class="cols">
+        <aside>
+          ${contact.length ? `<section><h2>Contact</h2><div class="contact">${contact.map((c) => `<div>${esc(c).replace("@", "@<wbr>")}</div>`).join("")}</div></section>` : ""}
+          ${side.map(sideSec).join("")}
+        </aside>
+        <main>
+          ${doc.summary.length ? `<section><h2>Profile</h2><p style="margin:0">${doc.summary.map(esc).join(" ")}</p></section>` : ""}
+          ${main.map(sec).join("")}
+        </main>
+      </div>
+    </body></html>`;
+  }
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
     @page { size: A4; margin: 16mm 17mm; }
     html, body { margin: 0; } body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -132,17 +180,19 @@ export function toHtml(doc: CvDoc, t: TemplateId, title: string): string {
 
 export async function toDocx(doc: CvDoc, t: TemplateId): Promise<Blob> {
   const d = await import("docx");
-  const { Document, Packer, Paragraph, TextRun, AlignmentType, BorderStyle, TabStopType, LevelFormat, ShadingType } = d;
+  const { Document, Packer, Paragraph, TextRun, AlignmentType, BorderStyle, TabStopType, LevelFormat, ShadingType, Table, TableRow, TableCell, WidthType, VerticalAlign } = d;
+  const two = t === "two-column";
   const font = t === "classic" ? "Georgia" : "Calibri";
-  const size = t === "compact" ? 19 : 21; // half-points
-  const accent = t === "modern" ? "1F4FD1" : "1A1A1A";
+  const size = t === "compact" ? 19 : two ? 20 : 21; // half-points
+  const accent = t === "modern" || two ? "1F4FD1" : "1A1A1A";
   const gap = t === "compact" ? 60 : 100;
   const right = 11906 - 2 * 1020; // A4 width minus the margins, in twips
 
   const heading = (title: string) =>
     new Paragraph({
       spacing: { before: t === "compact" ? 160 : 260, after: 80 },
-      keepNext: true,
+      // Inside the two-column table, "keep with next" would stop the table splitting across pages.
+      keepNext: !two,
       ...(t === "compact"
         ? { shading: { type: ShadingType.CLEAR, color: "auto", fill: "EEF1F6" } }
         : { border: { bottom: { style: BorderStyle.SINGLE, size: t === "classic" ? 10 : 6, color: t === "modern" ? "C9D4F2" : "1A1A1A", space: 2 } } }),
@@ -158,34 +208,100 @@ export async function toDocx(doc: CvDoc, t: TemplateId): Promise<Blob> {
       ],
     });
 
-  const children: InstanceType<typeof Paragraph>[] = [];
+  const children: (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] = [];
   const center = t === "classic" ? AlignmentType.CENTER : AlignmentType.LEFT;
   children.push(new Paragraph({ alignment: center, children: [new TextRun({ text: doc.name, size: t === "compact" ? 34 : 44, bold: t !== "classic" })] }));
   if (doc.headline)
     children.push(
-      new Paragraph({ alignment: center, spacing: { before: 40 }, children: [new TextRun({ text: doc.headline, color: t === "modern" ? accent : undefined, bold: t !== "classic", italics: t === "classic" })] }),
+      new Paragraph({ alignment: center, spacing: { before: 40 }, children: [new TextRun({ text: doc.headline, color: t === "modern" || two ? accent : undefined, bold: t !== "classic", italics: t === "classic" })] }),
     );
-  if (doc.contact.length)
+  if (doc.contact.length && !two)
     children.push(new Paragraph({ alignment: center, spacing: { before: 60 }, children: [new TextRun({ text: doc.contact.join(" · "), size: size - 2, color: "555555" })] }));
-  if (doc.summary.length) children.push(new Paragraph({ spacing: { before: 160 }, children: [new TextRun({ text: doc.summary.join(" ") })] }));
+  if (doc.summary.length && !two) children.push(new Paragraph({ spacing: { before: 160 }, children: [new TextRun({ text: doc.summary.join(" ") })] }));
+  if (two) children.push(new Paragraph({ spacing: { after: 120 }, children: [] }));
 
-  for (const s of doc.sections) {
-    children.push(heading(s.title));
-    for (const e of s.entries) {
-      children.push(
-        new Paragraph({
-          keepNext: true,
-          spacing: { before: gap },
-          tabStops: [{ type: TabStopType.RIGHT, position: right }],
-          children: [new TextRun({ text: e.title, bold: true }), ...(e.dates ? [new TextRun({ text: `\t${e.dates}`, color: "555555", italics: t === "classic" })] : [])],
-        }),
-      );
-      if (e.subtitle) children.push(new Paragraph({ keepNext: e.bullets.length > 0, children: [new TextRun({ text: e.subtitle, italics: t === "classic", color: "444444" })] }));
-      for (const b of e.bullets) children.push(new Paragraph({ numbering: { reference: "dots", level: 0 }, spacing: { after: 30 }, children: [new TextRun({ text: b })] }));
+  const render = (sections: DocSection[], out: InstanceType<typeof Paragraph>[], width: number, narrow = false) => {
+    for (const s of sections) {
+      out.push(heading(s.title));
+      for (const e of s.entries) {
+        if (narrow) {
+          out.push(new Paragraph({ spacing: { before: 40 }, children: [new TextRun({ text: e.title, bold: true })] }));
+          if (e.subtitle) out.push(new Paragraph({ children: [new TextRun({ text: e.subtitle, color: "444444" })] }));
+          if (e.dates) out.push(new Paragraph({ children: [new TextRun({ text: e.dates, color: "555555", size: size - 2 })] }));
+          for (const b of e.bullets) out.push(new Paragraph({ spacing: { after: 30 }, children: [new TextRun({ text: b })] }));
+          continue;
+        }
+        out.push(
+          new Paragraph({
+            keepNext: !two,
+            spacing: { before: gap },
+            tabStops: [{ type: TabStopType.RIGHT, position: width }],
+            children: [new TextRun({ text: e.title, bold: true }), ...(e.dates ? [new TextRun({ text: `\t${e.dates}`, color: "555555", italics: t === "classic" })] : [])],
+          }),
+        );
+        if (e.subtitle) out.push(new Paragraph({ keepNext: !two && e.bullets.length > 0, children: [new TextRun({ text: e.subtitle, italics: t === "classic", color: "444444" })] }));
+        for (const b of e.bullets) out.push(new Paragraph({ numbering: { reference: "dots", level: 0 }, spacing: { after: 30 }, children: [new TextRun({ text: b })] }));
+      }
+      for (const g of s.groups)
+        out.push(
+          narrow
+            ? new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: g.label, bold: true, break: 0 }), new TextRun({ text: g.text, break: 1 })] })
+            : new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: `${g.label}: `, bold: true }), new TextRun({ text: g.text })] }),
+        );
+      for (const l of s.lines) out.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: l })] }));
+      if (s.chips.length) {
+        const items = narrow ? s.chips.flatMap((c) => c.split(/\s*[|·]\s*/)).filter(Boolean) : [s.chips.join(" · ")];
+        for (const c of items) out.push(new Paragraph({ children: [new TextRun({ text: c })] }));
+      }
     }
-    for (const g of s.groups) children.push(new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: `${g.label}: `, bold: true }), new TextRun({ text: g.text })] }));
-    for (const l of s.lines) children.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: l })] }));
-    if (s.chips.length) children.push(new Paragraph({ children: [new TextRun({ text: s.chips.join(" · ") })] }));
+  };
+
+  if (two) {
+    const none = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+    const sideW = Math.round(right * 0.32);
+    const side: InstanceType<typeof Paragraph>[] = [];
+    const contact = doc.contact.flatMap((c) => c.split(/\s*[|·]\s*/)).filter(Boolean);
+    if (contact.length) {
+      side.push(heading("Contact"));
+      for (const c of contact) side.push(new Paragraph({ spacing: { after: 30 }, children: [new TextRun({ text: c, size: size - 1 })] }));
+    }
+    render(doc.sections.filter((x) => isSidebar(x.title)), side, sideW, true);
+    const main: InstanceType<typeof Paragraph>[] = [];
+    if (doc.summary.length) {
+      main.push(heading("Profile"));
+      main.push(new Paragraph({ children: [new TextRun({ text: doc.summary.join(" ") })] }));
+    }
+    render(doc.sections.filter((x) => !isSidebar(x.title)), main, right - sideW - 300);
+    children.push(
+      new Table({
+        width: { size: right, type: WidthType.DXA },
+        columnWidths: [sideW, right - sideW],
+        borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
+        rows: [
+          new TableRow({
+            children: [
+              new TableCell({
+                width: { size: sideW, type: WidthType.DXA },
+                shading: { type: ShadingType.CLEAR, color: "auto", fill: "F1F4FA" },
+                margins: { top: 160, bottom: 160, left: 160, right: 160 },
+                verticalAlign: VerticalAlign.TOP,
+                children: side.length ? side : [new Paragraph("")],
+              }),
+              new TableCell({
+                width: { size: right - sideW, type: WidthType.DXA },
+                margins: { top: 0, bottom: 0, left: 300, right: 0 },
+                verticalAlign: VerticalAlign.TOP,
+                children: main.length ? main : [new Paragraph("")],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+  } else {
+    const flat: InstanceType<typeof Paragraph>[] = [];
+    render(doc.sections, flat, right);
+    children.push(...flat);
   }
 
   const file = new Document({
@@ -199,3 +315,6 @@ export async function toDocx(doc: CvDoc, t: TemplateId): Promise<Blob> {
   });
   return Packer.toBlob(file);
 }
+
+/** Sections that go in the sidebar of the two-column template; the rest go in the main column. */
+export const isSidebar = (title: string) => /competenc|skill|language|education|certif|award|interest|publication|course|tools|kenntnisse|sprachen|ausbildung/i.test(title);
