@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { planRechecks, suggestCv, type CvLite, type RecheckPlan } from "@/lib/cv-fit";
 import { reqKey } from "@/lib/grounding";
+import { PROMPT_VERSION } from "@/lib/prompts";
 import { supabase } from "@/lib/supabase-client";
 import { STATUSES, type Job, type JobStatus } from "@/lib/types";
 import { callApi, fmtDate, fmtDay, today } from "./api";
@@ -304,7 +305,7 @@ function CvUsed({ job, cvs }: { job: Job; cvs: CvLite[] }) {
 /** Re-check several jobs, each with the CV that fits it best, one after another. */
 export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job[]; cvs: CvLite[]; hasMaster: boolean; onOpen: (id: string) => void; onRefresh?: () => void }) {
   const [open, setOpen] = useState(false);
-  const plan = useMemo(() => planRechecks(jobs, cvs, hasMaster), [jobs, cvs, hasMaster]);
+  const plan = useMemo(() => planRechecks(jobs, cvs, hasMaster, PROMPT_VERSION), [jobs, cvs, hasMaster]);
   const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [run, setRun] = useState<{ ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string>; stopped: boolean } | null>(null);
@@ -361,10 +362,10 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
         <span>
           {due > 0 ? (
             <>
-              <b>{due} job{due === 1 ? "" : "s"}</b> would likely change with your current CVs and Career Master.
+              <b>{due} job{due === 1 ? "" : "s"}</b> would likely change with your current CVs, Career Master or the latest fit check.
             </>
           ) : (
-            <>Your reports are up to date with your CVs and Career Master.</>
+            <>Your reports are up to date with your CVs, Career Master and the latest fit check.</>
           )}
         </span>
         <button className="btn" onClick={() => setOpen(true)}>

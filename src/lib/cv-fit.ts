@@ -82,7 +82,7 @@ type PlanJob = {
   status: string;
   cv_id?: string | null;
   cv_compare?: Parameters<typeof pickBaseCv>[2];
-  check_result: { extract: { requirements: Requirement[] }; trace: { step: string }[]; master_hints?: unknown } | null;
+  check_result: { extract: { requirements: Requirement[] }; trace: { step: string }[]; master_hints?: unknown; prompt_version?: string } | null;
 };
 
 /**
@@ -90,7 +90,7 @@ type PlanJob = {
  * that's gone, was made without the Career Master, or a clearly closer CV exists. Closed jobs
  * (rejected, skipped) are listed but not ticked.
  */
-export function planRechecks(jobs: PlanJob[], cvs: CvLite[], hasMaster: boolean): RecheckPlan[] {
+export function planRechecks(jobs: PlanJob[], cvs: CvLite[], hasMaster: boolean, version?: string): RecheckPlan[] {
   const out: RecheckPlan[] = [];
   for (const j of jobs) {
     const reqs = j.check_result?.extract.requirements ?? [];
@@ -101,6 +101,7 @@ export function planRechecks(jobs: PlanJob[], cvs: CvLite[], hasMaster: boolean)
     const reasons: string[] = [];
     if (!used) reasons.push("its CV was deleted");
     if (hasMaster && !j.check_result.trace.some((t) => t.step === "career master") && !j.check_result.master_hints) reasons.push("made without your Career Master");
+    if (version && j.check_result.prompt_version && j.check_result.prompt_version !== version) reasons.push("made with an older fit check");
     if (used && best.cv.id !== used.id && quickFit(reqs, best.cv.text).score - quickFit(reqs, used.text).score >= 0.08) reasons.push(`${best.cv.name} looks closer`);
     // Keep the CV it used when that's still fine; only the Master or a deleted CV is the reason.
     const cv = used && !reasons.some((r) => r.endsWith("looks closer")) ? used : best.cv;

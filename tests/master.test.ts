@@ -267,6 +267,11 @@ describe("planning re-checks", () => {
     expect(p.reasons).toEqual(["its CV was deleted", "made without your Career Master"]);
     expect(p.pick).toBe(false);
   });
+  it("flags reports from an older fit check", () => {
+    const p = planRechecks([job({ check_result: { extract: { requirements: reqs }, trace: [{ step: "career master" }], prompt_version: "v2" } })], cvs, true, "v3")[0];
+    expect(p.reasons).toEqual(["made with an older fit check"]);
+    expect(p.cv.id).toBe("po");
+  });
   it("keeps the same CV when only the Master is missing", () => {
     const p = planRechecks([job({ check_result: { extract: { requirements: reqs }, trace: [] } })], cvs, true)[0];
     expect(p.cv.id).toBe("po");
