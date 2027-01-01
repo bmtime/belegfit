@@ -24,8 +24,10 @@ export async function POST(req: Request) {
       throw new HttpError(400, "No projects or jobs found. Headings should be in capitals (e.g. EXPERIENCE) and projects numbered (1., 2., ...).");
     }
     const old = await loadMaster(db).catch(() => null);
-    const { rules, by } = await runMasterRules(llmFor(req), master, text);
-    const data: MasterData = { master, rules, rules_by: by, consistency: null };
+    // Rules you edited yourself are kept; otherwise they're proposed again from the new text.
+    const keepYours = old?.data.rules_by === "you";
+    const { rules, by } = keepYours ? { rules: old!.data.rules, by: "you" as const } : await runMasterRules(llmFor(req), master, text);
+    const data: MasterData = { master, rules, rules_by: by, consistency: old?.data.consistency ?? null };
     // Keep your earlier OKs for points that are still there.
     const stillThere = new Set(confirmList(master).map((c) => c.id));
     const confirmed = (old?.confirmed ?? []).filter((id) => stillThere.has(id));

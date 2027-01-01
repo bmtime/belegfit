@@ -9,6 +9,8 @@ import { track } from "./tasks";
 
 export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | null; missingTable: boolean; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState<"" | "upload" | "compare" | "save">("");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -27,6 +29,22 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
     } finally {
       setBusy("");
       if (file.current) file.current.value = "";
+    }
+  }
+
+  async function saveText() {
+    setBusy("save");
+    setError("");
+    setNote("");
+    try {
+      await track("Reading your Career Master", callJson("/api/master/import", { text: draft }));
+      await onChange();
+      setEditing(false);
+      setNote("Saved and read again. Points marked CONFIRM that you had ticked stay ticked.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
     }
   }
 
@@ -98,10 +116,41 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
               {new Date(row.updated_at).toLocaleDateString("en-GB")}
             </div>
           </div>
-          <div className="btns">{uploader}</div>
+          <div className="btns">
+            <button
+              className="btn"
+              disabled={!!busy}
+              onClick={() => {
+                setDraft(row.text);
+                setEditing((e) => !e);
+              }}
+            >
+              {editing ? "Close editor" : "Edit text"}
+            </button>
+            {uploader}
+          </div>
         </div>
         {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
         {error && <div className="error">{error}</div>}
+        {editing && (
+          <>
+            <p className="muted small" style={{ margin: 0 }}>
+              Keep the layout so Belegfit can read it: headings in capitals, numbered projects, lines starting &ldquo;Your role:&rdquo;, &ldquo;Best
+              for:&rdquo; or &ldquo;Careful:&rdquo;, and CONFIRM on anything unchecked. When you save, it&apos;s read again
+              {row.data.rules_by === "you" ? "; your own wording rules are kept." : " and the wording rules are proposed again from your notes."}
+            </p>
+            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} style={{ minHeight: 520, fontFamily: "inherit" }} aria-label="Career Master text" />
+            <div className="btns" style={{ alignItems: "center" }}>
+              <button className="btn primary" disabled={!!busy || draft === row.text || draft.trim().length < 200} onClick={saveText}>
+                {busy === "save" ? "Saving…" : "Save and read again"}
+              </button>
+              <button className="btn" disabled={!!busy} onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+              <span className="muted small">{draft === row.text ? "No changes" : "Not saved yet"}</span>
+            </div>
+          </>
+        )}
       </div>
 
       {toConfirm.length > 0 && (
