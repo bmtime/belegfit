@@ -138,7 +138,7 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
             On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Download my data</b>, choose <b>Download larger data archive</b> and click <b>Request archive</b>. It can take up to a day.
           </li>
           <li>
-            Download the .zip without unzipping it. Here, open your LinkedIn CV, click <b>Edit</b>, then <b>Import LinkedIn export (.zip)</b>.
+            Download the .zip without unzipping it. Here, open your LinkedIn CV, click <b>Edit</b>, then <b>Upload PDF or Word</b> and choose the .zip.
           </li>
         </ol>
         <p className="muted small" style={{ margin: 0 }}>
@@ -175,7 +175,6 @@ function CvEditor({
   const [mode, setMode] = useState<"view" | "edit">(initialText.trim() ? "view" : "edit");
   const [showLines, setShowLines] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const zipFile = useRef<HTMLInputElement>(null);
 
   async function importLinkedIn(f: File) {
     setBusy("upload");
@@ -199,11 +198,12 @@ function CvEditor({
       setError((e as Error).message);
     } finally {
       setBusy("");
-      if (zipFile.current) zipFile.current.value = "";
+      if (file.current) file.current.value = "";
     }
   }
 
   async function upload(f: File) {
+    if (/\.zip$/i.test(f.name) || f.type.includes("zip")) return importLinkedIn(f);
     setBusy("upload");
     setError("");
     setNote("");
@@ -321,22 +321,12 @@ function CvEditor({
         <input
           ref={file}
           type="file"
-          accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+          accept=".pdf,.docx,.txt,.md,.zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/zip"
           style={{ display: "none" }}
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
         />
         <button className="btn" disabled={!!busy} onClick={() => file.current?.click()}>
           {busy === "upload" ? "Reading file…" : "Upload PDF or Word"}
-        </button>
-        <input
-          ref={zipFile}
-          type="file"
-          accept=".zip,application/zip,application/x-zip-compressed"
-          style={{ display: "none" }}
-          onChange={(e) => e.target.files?.[0] && importLinkedIn(e.target.files[0])}
-        />
-        <button className="btn" disabled={!!busy} onClick={() => zipFile.current?.click()} title="The .zip from LinkedIn: Settings → Data privacy → Download my data">
-          Import LinkedIn export (.zip)
         </button>
         <button className="btn" disabled={!!busy || text.trim().length < 50} onClick={tidy} title="Puts one point per line. Every line is checked against your original.">
           {busy === "tidy" ? "Tidying…" : "Tidy with AI"}
