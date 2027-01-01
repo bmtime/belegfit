@@ -24,6 +24,7 @@ export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs:
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
         <div>
           <h1>How good is the agent?</h1>
+          <a className="small" href="?tab=how#evals">How Evals and the checks work</a>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
             Based on the {s.judged} jobs where you saved your own verdict. Aim for 20 before trusting these numbers.
           </p>

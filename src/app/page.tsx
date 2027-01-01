@@ -9,20 +9,22 @@ import { CvView } from "@/components/CvView";
 import { EvalsView } from "@/components/EvalsView";
 import { HomeView } from "@/components/HomeView";
 import { JobsView } from "@/components/JobsView";
+import { HowView } from "@/components/HowView";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
 
-type View = "home" | "check" | "jobs" | "evals" | "cv" | "job";
+type View = "home" | "check" | "jobs" | "evals" | "cv" | "how" | "job";
 const TABS: [View, string][] = [
   ["home", "Home"],
   ["check", "Check a job"],
   ["jobs", "Jobs"],
   ["evals", "Evals"],
   ["cv", "My CV"],
+  ["how", "How it works"],
 ];
 
-const TAB_VIEWS: View[] = ["home", "check", "jobs", "evals", "cv"];
-const TITLES: Record<View, string> = { home: "Home", check: "Check a job", jobs: "Jobs", evals: "Evals", cv: "My CV", job: "Job" };
+const TAB_VIEWS: View[] = ["home", "check", "jobs", "evals", "cv", "how"];
+const TITLES: Record<View, string> = { home: "Home", check: "Check a job", jobs: "Jobs", evals: "Evals", cv: "My CV", how: "How it works", job: "Job" };
 
 /** The view lives in the URL (?tab=jobs, ?job=<id>), so a refresh or a shared link opens the same page. */
 function fromUrl(): { view: View; id: string | null } {
@@ -181,6 +183,7 @@ export default function Home() {
         {view === "jobs" && <JobsView jobs={jobs} onOpen={open} />}
         {view === "evals" && <EvalsView jobs={jobs} runs={runs} migrated={migrated} onOpen={open} />}
         {view === "cv" && <CvView onSaved={() => undefined} />}
+        {view === "how" && <HowView />}
         {view === "job" &&
           (job ? (
             <JobView

@@ -183,7 +183,10 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         </div>
 
         <div className="main">
-          <h2>Requirement by requirement</h2>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <h2>Requirement by requirement</h2>
+            <a className="small" href="?tab=how#fit">How is this worked out?</a>
+          </div>
           <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", () => callApi("/api/reassess", { jobId: job.id }))} />
           {!canNote && <div className="muted small">To add notes on requirements, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}</div>}
           <div className="scroll">
