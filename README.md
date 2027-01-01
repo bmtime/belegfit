@@ -137,6 +137,8 @@ iPhones don't let web apps appear in the share menu. That is the one thing a nat
 
 ## Evals
 
+**Compare models** (top of the Evals tab) runs the same jobs through two or more of your configured models, with the same CVs and Career Master and the same fit-check version. It shows each model's verdict and next step per job (disagreements highlighted), and per model: agreement with your own verdicts, median time, tokens in and out, cost per job and quotes dropped by the grounding check. Runs are kept in the run history; the jobs' own reports aren't changed. For cost, set `MODEL_PRICES` in Vercel to prices per million tokens, input/output, by deployment name, e.g. `MODEL_PRICES=gpt-6-luna=1.25/10,gpt-5.6-terra=0.3/2.5`.
+
 The Evals tab shows agreement for jobs as they were checked. To compare models or prompt versions on the *same* ads:
 
 1. Evals tab → **Export test set**. Save it as `evals/golden.jsonl`. It's in `.gitignore`, so it stays out of the repo.

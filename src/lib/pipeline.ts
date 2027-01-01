@@ -147,6 +147,7 @@ export async function runCheckAll(
   if (!opts.docs.length) throw new Error("Add your CV first.");
   if (!ad.trim()) throw new Error("Paste a job ad first.");
   const trace: TraceStep[] = [];
+  const u0 = llm.usage ? { ...llm.usage } : null;
 
   const ex = await askJson(llm, { task: "extract", system: extractPrompt.system, user: extractPrompt.user(ad.slice(0, MAX_AD)) }, Extract);
   trace.push({ step: "extract", ms: ex.ms, model: ex.model, retried: ex.retried });
@@ -221,6 +222,7 @@ export async function runCheckAll(
       counts: countMatches(matches),
       trace,
       prompt_version: PROMPT_VERSION,
+      ...(u0 && llm.usage ? { usage: { input: llm.usage.input - u0.input, output: llm.usage.output - u0.output, calls: llm.usage.calls - u0.calls } } : {}),
     },
   };
 }

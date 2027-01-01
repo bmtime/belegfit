@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { docKind } from "@/lib/coverage";
-import { loadAllCvs, loadCv } from "@/lib/cvs";
+import { loadCheckDocs } from "@/lib/check-docs";
 import { cleanAdText } from "@/lib/extract-ad";
 import { llmFor } from "@/lib/llm";
-import { runCheckAll, type CheckDoc } from "@/lib/pipeline";
+import { runCheckAll } from "@/lib/pipeline";
 import type { JobFeedback } from "@/lib/schemas";
 import { loadMasterLines } from "@/lib/master-db";
 import { saveRun } from "@/lib/runs";
@@ -29,7 +28,6 @@ export async function POST(req: Request) {
 
     // Everything of yours goes into the check: every CV, your LinkedIn (shown, never suggested) and your Career Master.
     // A tailored CV counts only for the job it was made for.
-    let tailoredHere: string[] = [];
     let fb: JobFeedback | null = null;
     let before: { title: string | null; company: string | null; location: string | null } | null = null;
     if (jobId) {
@@ -39,25 +37,10 @@ export async function POST(req: Request) {
         fb = p?.feedback ?? null;
         before = p ? { title: p.title, company: p.company, location: p.location } : null;
       }
-      tailoredHere = fb?.tailored_cv_ids ?? [];
     }
-    const all = await loadAllCvs(db);
-    let docs: CheckDoc[] = all
-      .filter((c) => c.id)
-      .map((c) => {
-        const kind = docKind(c.name);
-        return { id: c.id!, name: c.name, text: c.text, kind, sendable: kind === "cv" || (kind === "tailored" && tailoredHere.includes(c.id!)) };
-      })
-      .filter((d) => d.kind !== "tailored" || d.sendable || d.id === cvId);
-    if (!docs.length) {
-      // Before migration 003 there's one CV without an id.
-      const one = await loadCv(db, cvId).catch((e: Error) => {
-        throw new HttpError(400, e.message);
-      });
-      if (!one) throw new HttpError(400, "Add your CV first, on the My CV tab.");
-      docs = [{ id: one.id ?? "cv", name: one.name, text: one.text, kind: "cv", sendable: true }];
-    }
-    if (cvId && !docs.some((d) => d.id === cvId)) throw new HttpError(400, "That CV no longer exists. Pick another one.");
+    const docs = await loadCheckDocs(db, { cvId, feedback: fb }).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    });
 
     const llm = llmFor(req);
     const { result, cv } = await runCheckAll(llm, ad, { docs, master: await loadMasterLines(db), chosenId: cvId });

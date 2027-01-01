@@ -48,7 +48,7 @@ export const totalMs = (steps?: { ms: number }[]) => (steps ?? []).reduce((s, t)
 export async function loadRuns(): Promise<{ runs: Run[]; migrated: boolean }> {
   const { data, error } = await supabase()
     .from("runs")
-    .select("id, job_id, created_at, kind, model, prompt_version, agent_verdict, total_ms")
+    .select("id, job_id, created_at, kind, model, prompt_version, agent_verdict, total_ms, decision:result->coverage->decision->>kind, usage:result->usage, rejected:result->coverage->>rejected, comparison:result->>comparison")
     .order("created_at", { ascending: false })
     .limit(2000);
   if (error) {
@@ -111,7 +111,7 @@ function modelHeader(): Record<string, string> {
   return m ? { "x-belegfit-model": m } : {};
 }
 
-export type ModelChoice = { id: string; label: string; isDefault: boolean };
+export type ModelChoice = { id: string; label: string; isDefault: boolean; price?: { input: number; output: number } | null };
 
 export async function loadModels(): Promise<ModelChoice[]> {
   const { data } = await supabase().auth.getSession();

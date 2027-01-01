@@ -8,7 +8,11 @@ export interface Llm {
   name: string;
   /** Returns raw text from the model. */
   complete(call: LlmCall): Promise<string>;
+  /** Tokens used so far by this instance, where the provider reports them. */
+  usage?: Usage;
 }
+
+export type Usage = { input: number; output: number; calls: number };
 
 export type JsonResult<T> = { data: T; ms: number; model: string; retried: boolean };
 
@@ -59,8 +63,10 @@ function gemini(): Llm {
   const model = process.env.GEMINI_MODEL;
   if (!key) throw new Error("GEMINI_API_KEY is not set.");
   if (!model) throw new Error("GEMINI_MODEL is not set. Copy the model id from Google AI Studio.");
+  const usage: Usage = { input: 0, output: 0, calls: 0 };
   return {
     name: `gemini:${model}`,
+    usage,
     async complete({ system, user }) {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -78,7 +84,11 @@ function gemini(): Llm {
       if (!res.ok) throw new Error(`Gemini error ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const body = (await res.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
       };
+      usage.input += body.usageMetadata?.promptTokenCount ?? 0;
+      usage.output += (body.usageMetadata?.candidatesTokenCount ?? 0) + (body.usageMetadata?.thoughtsTokenCount ?? 0);
+      usage.calls++;
       const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
       if (!text) throw new Error("Gemini returned an empty answer.");
       return text;
@@ -139,8 +149,10 @@ function azure(chosen?: string): Llm {
   // set AZURE_REASONING_EFFORT to minimal, medium or high to change it, or "off" for models without reasoning.
   const effortSetting = (process.env.AZURE_REASONING_EFFORT ?? "").trim().toLowerCase();
   let effort: string | null = effortSetting === "off" ? null : effortSetting || "low";
+  const usage: Usage = { input: 0, output: 0, calls: 0 };
   return {
     name: `azure:${deployment}`,
+    usage,
     async complete({ task, system, user }) {
       const t0 = Date.now();
       const send = () =>
@@ -177,7 +189,14 @@ function azure(chosen?: string): Llm {
       if (res.status === 401 || res.status === 403) throw new Error("Azure refused the key. Check AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT belong to the same resource.");
       if (res.status === 404) throw new Error(`Azure can't find a deployment called "${deployment}" at this endpoint. Check the names in AZURE_DEPLOYMENTS.`);
       if (!res.ok) throw new Error(`Azure error ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      const body = (await res.json()) as { choices?: { message?: { content?: string | null }; finish_reason?: string }[] };
+      const body = (await res.json()) as {
+        choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      // Output includes reasoning tokens, which are billed as output.
+      usage.input += body.usage?.prompt_tokens ?? 0;
+      usage.output += body.usage?.completion_tokens ?? 0;
+      usage.calls++;
       const c = body.choices?.[0];
       if (c?.finish_reason === "content_filter") throw new Error("Azure's content filter blocked this answer. Try again, or check the ad text.");
       if (c?.finish_reason === "length") throw new Error("The answer was cut off (token limit). Try again, or use a lower AZURE_REASONING_EFFORT.");
@@ -190,7 +209,18 @@ function azure(chosen?: string): Llm {
 
 /** No model at all: a crude keyword matcher, for tests and for trying the app without keys. */
 function mock(): Llm {
-  return { name: "mock", complete: async (call) => mockRespond(call) };
+  const usage: Usage = { input: 0, output: 0, calls: 0 };
+  return {
+    name: "mock",
+    usage,
+    complete: async (call) => {
+      usage.calls++;
+      usage.input += Math.ceil((call.system.length + call.user.length) / 4);
+      const out = mockRespond(call);
+      usage.output += Math.ceil(out.length / 4);
+      return out;
+    },
+  };
 }
 
 /** Azure deployments you can pick: AZURE_DEPLOYMENTS (comma-separated), else AZURE_OPENAI_DEPLOYMENT. The first is the default. */
@@ -206,6 +236,19 @@ export function azureDeployments(): string[] {
 export type ModelChoice = { id: string; label: string; isDefault: boolean };
 
 /** The models this server is set up for. Ids look like "azure:gpt-6-luna" or "gemini". */
+/**
+ * Optional prices per million tokens, for cost in Evals: MODEL_PRICES="gpt-6-luna=1.25/10,gpt-5.6-terra=0.3/2.5"
+ * (input/output, in your currency). Names are the deployment name, or "gemini" / "ollama".
+ */
+export function modelPrices(): Record<string, { input: number; output: number }> {
+  const out: Record<string, { input: number; output: number }> = {};
+  for (const part of (process.env.MODEL_PRICES ?? "").split(",")) {
+    const m = part.trim().match(/^([^=]+)=([\d.]+)\/([\d.]+)$/);
+    if (m) out[m[1].trim()] = { input: Number(m[2]), output: Number(m[3]) };
+  }
+  return out;
+}
+
 export function availableModels(): ModelChoice[] {
   const def = process.env.LLM_PROVIDER ?? "gemini";
   const out: { id: string; label: string }[] = [];
@@ -229,6 +272,13 @@ export function llmFor(req: Request): Llm {
   const pick = models.find((m) => m.id === asked) ?? models.find((m) => m.isDefault) ?? models[0];
   if (pick.id.startsWith("azure:")) return azure(pick.id.slice("azure:".length));
   return getLlm(pick.id);
+}
+
+/** One of the models this server offers, by its id (as in availableModels), or null. */
+export function llmForModel(id: string): Llm | null {
+  const pick = availableModels().find((m) => m.id === id);
+  if (!pick) return null;
+  return pick.id.startsWith("azure:") ? azure(pick.id.slice("azure:".length)) : getLlm(pick.id);
 }
 
 export function getLlm(provider = process.env.LLM_PROVIDER ?? "gemini"): Llm {

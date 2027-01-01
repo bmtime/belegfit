@@ -201,7 +201,7 @@ export default function Home() {
           />
         )}
         {view === "jobs" && <JobsView jobs={jobs} onOpen={open} onRefresh={refresh} />}
-        {view === "evals" && <EvalsView jobs={jobs} runs={runs} migrated={migrated} onOpen={open} />}
+        {view === "evals" && <EvalsView jobs={jobs} runs={runs} migrated={migrated} onOpen={open} onRefresh={refreshRuns} />}
         {view === "cv" && <CvView onSaved={() => undefined} />}
         {view === "how" && <HowView />}
         {view === "job" &&

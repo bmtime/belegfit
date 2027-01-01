@@ -54,4 +54,9 @@ export type Run = {
   prompt_version: string | null;
   agent_verdict: VerdictValue | null;
   total_ms: number | null;
+  /** From the saved result, for Evals. */
+  decision?: string | null;
+  usage?: { input: number; output: number; calls: number } | null;
+  rejected?: string | null;
+  comparison?: string | null;
 };

@@ -1,9 +1,10 @@
 "use client";
 import { byModelFromRuns, rowAccuracy, summarize, toGoldenLine } from "@/lib/evals";
 import { MIGRATION_HINT } from "@/lib/runs";
+import { ModelCompare } from "./ModelCompare";
 import type { Job, Run } from "@/lib/types";
 
-export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs: Run[]; migrated: boolean; onOpen: (id: string) => void }) {
+export function EvalsView({ jobs, runs, migrated, onOpen, onRefresh }: { jobs: Job[]; runs: Run[]; migrated: boolean; onOpen: (id: string) => void; onRefresh: () => void }) {
   const s = summarize(jobs);
   const models = byModelFromRuns(jobs, runs);
   const rows = rowAccuracy(jobs);
@@ -45,6 +46,8 @@ export function EvalsView({ jobs, runs, migrated, onOpen }: { jobs: Job[]; runs:
         <Kpi label="Made-up evidence caught" value={`${s.downgraded}`} sub={`of ${s.claims} claimed matches`} />
         <Kpi label="Median check time" value={s.medianSec ? `${s.medianSec.toFixed(1)} s` : "—"} sub={`${jobs.length} checks`} />
       </div>
+
+      {migrated && <ModelCompare jobs={jobs} runs={runs} onRefresh={onRefresh} onOpen={onOpen} />}
 
       <div className="main" style={{ flex: "none" }}>
         <h2>By model and prompt version</h2>

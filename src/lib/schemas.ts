@@ -93,6 +93,10 @@ export type CheckResult = {
   master_rule_verdict?: VerdictValue;
   /** v4: how each CV, your Career Master and everything together cover this job, and what to do. */
   coverage?: import("./coverage").Coverage;
+  /** Tokens this check used, where the provider reports them. */
+  usage?: { input: number; output: number; calls: number };
+  /** Set on runs made by Evals' model comparison: the job itself wasn't changed. */
+  comparison?: boolean;
 };
 
 export type Lint = { kind: "avoid" | "led"; match: string; reason: string; instead?: string; excerpt: string; where: string };

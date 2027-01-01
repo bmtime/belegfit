@@ -457,3 +457,5 @@ tr.cov-duty th, tr.cov-duty td { opacity: .6; }
 .dot-legend .dot { margin-left: 6px; }
 .decision a.btn, .btns a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .duties > summary { cursor: pointer; }
+.t.compare tr.differ > * { background: var(--row-hl); }
+.t.compare tfoot th, .t.compare tfoot td { font-size: 13px; border-top: 1px solid var(--line); }

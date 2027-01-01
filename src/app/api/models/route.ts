@@ -1,4 +1,4 @@
-import { availableModels } from "@/lib/llm";
+import { availableModels, modelPrices } from "@/lib/llm";
 import { errorResponse, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
@@ -7,7 +7,9 @@ export const runtime = "nodejs";
 export async function GET(req: Request) {
   try {
     await userClient(req);
-    return Response.json({ models: availableModels() });
+    const prices = modelPrices();
+    // Prices are keyed by deployment name (or "gemini" / "ollama").
+    return Response.json({ models: availableModels().map((m) => ({ ...m, price: prices[m.id.replace(/^azure:/, "")] ?? null })) });
   } catch (e) {
     return errorResponse(e);
   }

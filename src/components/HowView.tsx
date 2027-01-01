@@ -181,6 +181,10 @@ const TOPICS: Topic[] = [
     body: (
       <ul>
         <li>The simple rule is the baseline the AI should beat. Rows you rated add a second score per requirement.</li>
+        <li>
+          <b>Compare models</b> runs your jobs through two or more models on the same fit check and shows, per model: agreement with you, where the models
+          disagree, time, tokens, cost (if you set prices), and quotes the check dropped. Your jobs&apos; own reports aren&apos;t changed.
+        </li>
         <li>About 20 of your verdicts give a first useful picture. The test set can be exported to run offline.</li>
       </ul>
     ),
