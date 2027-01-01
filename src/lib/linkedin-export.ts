@@ -214,6 +214,11 @@ export function buildCvFromExport(files: ExportFiles): ImportResult {
   if (!pos.length && !edu.length && !p) {
     throw new Error("No profile files found in this zip. Make sure it's the LinkedIn data export (it contains Positions.csv and Profile.csv).");
   }
+  if (!pos.length && !edu.length) {
+    throw new Error(
+      "This export only has your basic profile (name, headline, summary), no jobs or education. On LinkedIn, request the “larger data archive” instead, then import that zip.",
+    );
+  }
   return { text, name, found, missing };
 }
 

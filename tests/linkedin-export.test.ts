@@ -68,5 +68,6 @@ describe("LinkedIn data export", () => {
   it("explains what's wrong with the wrong file", () => {
     expect(() => importLinkedInZip(strToU8("not a zip"))).toThrow(/zip/);
     expect(() => buildCvFromExport({})).toThrow(/Positions.csv/);
+    expect(() => buildCvFromExport({ profile: FILES["Profile.csv"] })).toThrow(/larger data archive/);
   });
 });

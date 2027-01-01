@@ -125,9 +125,9 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
             On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Download my data</b>.
           </li>
           <li>
-            Choose <b>Want something in particular?</b>, tick <b>Profile</b> and click <b>Request archive</b>. If the import below then says jobs or education are missing, request the <b>larger data archive</b> instead; it has everything but can take up to a day.
+            Choose <b>Download larger data archive</b> and click <b>Request archive</b>. Ticking only &ldquo;Profile&rdquo; gives just your name, headline and summary, without jobs or education.
           </li>
-          <li>LinkedIn emails you a link, usually within minutes. Download the .zip and don&apos;t unzip it.</li>
+          <li>LinkedIn emails you twice: a first .zip within minutes, the complete one within a day. Either works if it has your jobs. Download it and don&apos;t unzip it.</li>
           <li>
             Here, click <b>+ New CV</b>, then <b>Import LinkedIn export (.zip)</b>, check the result and save.
           </li>
