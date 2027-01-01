@@ -110,3 +110,28 @@ You also get "candidate_notes": the candidate's own clarifications on some requi
 - Also return "rows": one entry for each requirement that has a note, with its "req_id", the "status" you now give it (matched, partial or missing) taking the note into account, and a one-sentence "reason". Be honest: a note that adds nothing relevant keeps the status.`,
   user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
 };
+
+export const masterRulesPrompt = {
+  system: `You read a person's private notes on how their CV must be worded, and turn them into rules a program can check. ${DATA_RULE}
+Return JSON only:
+{"avoid": [{"phrase": string, "reason": string, "instead": string}], "led_only": string[]}
+Rules:
+- "avoid": words or short phrases that must never appear in a CV or cover letter: internal names, titles not to use, claims not to make (for example "10+ years", "clinicians", "recommendation engine", "Power BI").
+- "phrase" must be copied exactly from the notes, 1 to 5 words, as it would appear in a CV. It is checked against the notes.
+- "reason" is one short sentence in plain English. "instead" is the wording the notes suggest, or "".
+- "led_only": if the notes say "led" may only be used for certain projects, one distinctive keyword per project, copied from the notes (for example "dairy", "Materna"). Otherwise [].
+- Don't add rules the notes don't state.`,
+  user: (notes: string) => `<notes>\n${notes}\n</notes>`,
+};
+
+export const docRolesPrompt = {
+  system: `You list the jobs and schools in a CV. ${DATA_RULE}
+Return JSON only:
+{"roles": [{"org": string, "title": string, "start": string, "end": string}], "schools": string[]}
+Rules:
+- One entry per job title. If one employer lists several titles, one entry per title, each with its own dates.
+- Copy every value exactly as written in the CV: the employer's name, the job title, and the start and end dates as written (for example "May 2025", "2012", "Present"). Use "" if a value isn't there.
+- Leave out jobs given only as a summary without a title and dates (for example "Earlier career: ...").
+- "schools": the name of each school or university, copied exactly.`,
+  user: (cv: string) => `<cv>\n${cv}\n</cv>`,
+};

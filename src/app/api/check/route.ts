@@ -3,6 +3,7 @@ import { loadCv } from "@/lib/cvs";
 import { cleanAdText } from "@/lib/extract-ad";
 import { getLlm } from "@/lib/llm";
 import { runCheck } from "@/lib/pipeline";
+import { loadMasterLines } from "@/lib/master-db";
 import { saveRun } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
     if (!cv) throw new HttpError(400, "Add your CV first, on the My CV tab.");
 
     const llm = getLlm();
-    const result = await runCheck(llm, cv.text, ad);
+    const result = await runCheck(llm, cv.text, ad, { master: await loadMasterLines(db) });
 
     const row = {
       ad,

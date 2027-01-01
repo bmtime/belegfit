@@ -2,6 +2,8 @@ import { z } from "zod";
 import { loadCv } from "@/lib/cvs";
 import { getLlm } from "@/lib/llm";
 import { runInterview } from "@/lib/pipeline";
+import { lintInterview } from "@/lib/lint";
+import { loadMaster } from "@/lib/master-db";
 import { friendlyDbError, saveRun } from "@/lib/runs";
 import type { CheckResult } from "@/lib/schemas";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
@@ -27,7 +29,9 @@ export async function POST(req: Request) {
     if (!cvRow) throw new HttpError(400, "Add your CV first.");
 
     const llm = getLlm();
-    const result = await runInterview(llm, cvRow.text, job.check_result as CheckResult);
+    const prepared = await runInterview(llm, cvRow.text, job.check_result as CheckResult);
+    const master = await loadMaster(db).catch(() => null);
+    const result = master ? { ...prepared, lint: lintInterview(prepared, master.data.rules) } : prepared;
     const { data, error } = await db.from("jobs").update({ interview_result: result }).eq("id", jobId).select().single();
     if (error) throw new HttpError(500, friendlyDbError(error.message));
     await saveRun(db, { job_id: jobId, kind: "interview", model: llm.name, prompt_version: result.prompt_version, trace: result.trace, result });

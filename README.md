@@ -6,6 +6,10 @@ It's built to answer one question honestly: *should I spend an hour on this appl
 
 The name comes from *Beleg*, German for proof or receipt: a fit you can back up.
 
+## Career Master
+
+On My CV, the **Career Master** tab holds your private full inventory (never used as a CV). Upload it as .docx or PDF: headings in capitals, numbered projects, and lines starting "Your role:", "Best for:" and "Careful:". Lines with CONFIRM are held back until you tick them. Belegfit then shows, per requirement, what the Master covers that the chosen CV doesn't; checks drafts, interview answers and CVs against your wording rules in code; and compares titles, dates and schools across your CVs. Needs `supabase/migrations/005_career_master.sql`.
+
 ## LinkedIn profile
 
 On My CV, click **Import LinkedIn export (.zip)** and upload the file from LinkedIn (Settings → Data privacy → Download my data). It's read in the browser: only Profile, Positions, Education, Skills, Languages, Certifications, Projects and similar files are used; messages and connections are skipped and never uploaded.

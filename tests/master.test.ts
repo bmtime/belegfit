@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { compareRoles, compareSchools, confirmList, groundRules, lintText, parseMaster, rulesFromText, shortNames, usableLines } from "../src/lib/master";
+import { getLlm } from "../src/lib/llm";
+import { runCheck, runMasterRules } from "../src/lib/pipeline";
+
+// Made-up, laid out like a Career Master exported from Word (one paragraph per line).
+const MASTER = `Alex Example
+
+Career Master - full work inventory
+
+INTERNAL SOURCE DOCUMENT - not for submission.
+
+EMPLOYMENT AT A GLANCE
+
+Period
+
+Title
+
+Employer / team
+
+Notes
+
+Jan 2023 - present
+
+Senior Engineer
+
+Acme Research, Data team
+
+Current title.
+
+May 2011 - Sep 2012
+
+Support Consultant
+
+Globex, Thailand
+
+Finance software.
+
+ACME - PROJECTS AND TASKS
+
+1. Crop planning optimizer  2024 - present | internal codename: do not name
+
+Your role: Led end-to-end delivery. Owned architecture and deployment.
+
+Multi-objective optimization of cost and yield.
+
+Best for: Tech Lead, AI Engineer
+
+Careful: Never use the internal name or the title 'Stream Lead'. Write 'Led end-to-end delivery for a crop planning optimizer'.
+
+2. Research assistant  2024 - 2025
+
+Your role: Built it from concept to deployment.
+
+RAG and LLM integration with local models. CONFIRM the backend (FastAPI or Django).
+
+Careful: Never name the tool (FieldPredict). It has no recommendation engine.
+
+EARLIER ROLES
+
+Globex - Support Consultant  May 2011 - Sep 2012
+
+Root-cause analysis for finance software.
+
+EDUCATION AND LANGUAGES
+
+MSc Informatics - Example University, 2012 - 2015.
+
+Exchange year - University of Electro-Communications, Tokyo.
+
+SKILLS MASTER LIST
+
+Area
+
+Items
+
+AI / ML
+
+LLM integration, RAG, optimization
+
+Backend
+
+Python, FastAPI
+
+WORDING RULES (from your corrections)
+
+'Led' only for: the crop optimizer and the Research Suite.
+
+No '10+ years'. No 'clinicians'.`;
+
+describe("Career Master", () => {
+  const m = parseMaster(MASTER);
+
+  it("reads jobs, projects, skills, education and rules", () => {
+    expect(m.employment.map((j) => j.title)).toEqual(["Senior Engineer", "Support Consultant"]);
+    expect(m.items.map((i) => i.title)).toEqual(["Crop planning optimizer", "Research assistant", "Support Consultant"]);
+    expect(m.items[0].role?.text).toMatch(/^Led end-to-end/);
+    expect(m.items[0].bestFor).toEqual(["Tech Lead", "AI Engineer"]);
+    expect(m.items[2].org).toBe("Globex");
+    expect(m.skills.map((s) => s.area)).toEqual(["AI / ML", "Backend"]);
+    expect(m.education).toHaveLength(2);
+    expect(m.rules).toHaveLength(2);
+  });
+
+  it("holds back CONFIRM points and never offers Careful notes", () => {
+    expect(confirmList(m).map((c) => c.where)).toEqual(["Research assistant"]);
+    const before = usableLines(m).map((l) => l.text).join("\n");
+    expect(before).not.toMatch(/RAG and LLM|Careful|Stream Lead|FieldPredict|Best for/);
+    const after = usableLines(m, [confirmList(m)[0].id]).map((l) => l.text).join("\n");
+    expect(after).toContain("RAG and LLM integration with local models.");
+    expect(after).not.toMatch(/CONFIRM/);
+  });
+
+  it("turns notes into rules, and keeps only phrases that are really in the Master", () => {
+    const r = rulesFromText(m);
+    expect(r.avoid.map((a) => a.phrase)).toEqual(["Stream Lead", "FieldPredict", "10+ years", "clinicians"]);
+    expect(r.led_only).toEqual(["crop", "Research"]);
+    expect(groundRules({ avoid: [{ phrase: "invented thing", reason: "" }, ...r.avoid], led_only: ["nowhere", "crop"] }, MASTER)).toEqual({
+      avoid: r.avoid,
+      led_only: ["crop"],
+    });
+  });
+
+  it("checks drafts against the rules in code", () => {
+    const rules = rulesFromText(m);
+    const text = "I led the crop planning work. I also led a data migration. 10+ years in FieldPredict and work with clinicians.";
+    const issues = lintText(text, rules);
+    expect(issues.map((i) => `${i.kind}:${i.match}`)).toEqual(["avoid:FieldPredict", "avoid:10+ years", "avoid:clinicians", "led:led"]);
+    expect(issues.find((i) => i.kind === "led")?.excerpt).toBe("I also led a data migration.");
+    expect(lintText("Built the Stream Leader dashboard", rules)).toEqual([]); // whole words only
+  });
+
+  it("finds differences in dates, titles and schools", () => {
+    const issues = compareRoles(
+      "LinkedIn",
+      [
+        { org: "Globex", title: "Support Consultant", start: "May 2011", end: "July 2012" },
+        { org: "Acme Research", title: "Lead Engineer", start: "January 2023", end: "Present" },
+        { org: "Initech", title: "Intern", start: "2006", end: "2006" },
+      ],
+      m,
+    );
+    expect(issues.map((i) => i.kind)).toEqual(["dates", "title", "missing"]);
+    expect(issues[0].master_value).toBe("May 2011 - Sep 2012");
+    expect(compareSchools("LinkedIn", ["Tokyo University of Electronic and Communication"], m)[0]?.kind).toBe("school");
+  });
+
+  it("proposes rules with the offline model and shows Master evidence in a fit check", async () => {
+    const llm = getLlm("mock");
+    const { rules } = await runMasterRules(llm, m, MASTER);
+    expect(rules.avoid.length).toBeGreaterThan(0);
+    const cv = "Alex Example\nSenior Engineer at Acme Research\nBuilt web apps in Python";
+    const ad = "Optimization Engineer\n- Experience with multi-objective optimization\n- Python";
+    const r = await runCheck(llm, cv, ad, { master: usableLines(m) });
+    const hint = Object.values(r.master_hints ?? {})[0];
+    expect(hint?.quote).toMatch(/optimization/i);
+    expect(r.trace.some((t) => t.step === "career master")).toBe(true);
+  });
+
+  it("names several uploaded CVs by what's different in their file names", () => {
+    expect(shortNames(["Alex_Example_CV_AI_Engineer_2026", "Alex_Example_CV_Tech_Lead_2026", "Alex_Example_CV_Technical_Product_Owner_2026"])).toEqual([
+      "AI Engineer",
+      "Tech Lead",
+      "Technical Product Owner",
+    ]);
+  });
+});

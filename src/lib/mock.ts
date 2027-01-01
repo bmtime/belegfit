@@ -1,4 +1,6 @@
 import type { LlmCall } from "./llm";
+import { structureCv } from "./cv-structure";
+import { parseMaster, rulesFromText } from "./master";
 
 /**
  * A fake model with no AI in it. It lets you click through the app and run
@@ -19,6 +21,10 @@ export function mockRespond(call: LlmCall): string {
       return JSON.stringify(mockInterview(between(call.user, "evidence")));
     case "tidy-cv":
       return JSON.stringify({ lines: between(call.user, "cv").split(/\n+/).map((l) => l.replace(/^[-•*]\s*/, "")) });
+    case "master-rules":
+      return JSON.stringify(rulesFromText(parseMaster(between(call.user, "notes"))));
+    case "doc-roles":
+      return JSON.stringify(mockRoles(between(call.user, "cv")));
     case "factcheck":
       return JSON.stringify({ unsupported: [] });
     default:
@@ -138,4 +144,17 @@ function mockInterview(evidence: string) {
       .map((x) => ({ topic: x.requirement, how_to_answer: "Say plainly that it is new to you, and name a related strength." })),
     ask_them: ["What does success look like in the first six months?"],
   };
+}
+
+function mockRoles(cv: string) {
+  const p = structureCv(cv);
+  const roles = p.sections
+    .filter((s) => /experience|employment|career|berufserfahrung/i.test(s.title))
+    .flatMap((s) => s.entries)
+    .filter((e) => e.title && e.dates)
+    .map((e) => {
+      const [start, end = ""] = (e.dates ?? "").split(/\s*[-–]\s*|\s+to\s+/);
+      return { org: (e.subtitle?.text ?? "").split(/\s*[·,|]\s*/)[0], title: e.title!.text, start, end };
+    });
+  return { roles, schools: [] as string[] };
 }

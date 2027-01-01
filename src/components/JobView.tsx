@@ -5,7 +5,7 @@ import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
 import { MIGRATION_HINT } from "@/lib/runs";
-import type { JobFeedback, MatchStatus, RowFeedback } from "@/lib/schemas";
+import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
 import { addDays, callApi, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 
@@ -236,6 +236,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                             {m?.note || "Nothing found."}
                           </span>
                         )}
+                        {r.master_hints?.[q.id] && <MasterHintBox hint={r.master_hints[q.id]} />}
                         {canNote && (
                           <RowNote
                             reqText={q.text}
@@ -491,6 +492,7 @@ function InterviewPrep({ job, busy, disabled, onRun }: { job: Job; busy: boolean
           )}
           <b>Likely questions</b>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <LintPanel lint={r.lint} />
             {r.interview.questions.map((q, i) => (
               <div key={i} style={{ border: "1px solid var(--line2)", borderRadius: 10 }}>
                 <button
@@ -860,6 +862,7 @@ function Drafts({ job, busy, disabled, onDraft }: { job: Job; busy: boolean; dis
             </div>
           )}
 
+          <LintPanel lint={d.lint} />
           <b>CV bullets</b>
           <ul className="tight">
             {d.draft.bullets.map((b, i) => (
@@ -922,4 +925,35 @@ function AdText({ ad, items, active }: { ad: string; items: { id: string; label:
   }
   parts.push(ad.slice(pos));
   return <div className="letter small ad-text">{parts}</div>;
+}
+
+function MasterHintBox({ hint }: { hint: MasterHint }) {
+  return (
+    <div className="master-hint small">
+      <b>In your Career Master</b>
+      {hint.item ? <span className="muted"> · {hint.item}</span> : null}
+      <div>&ldquo;{hint.quote}&rdquo;</div>
+      <div className="muted">
+        {hint.status === "matched" ? "Covers this requirement" : "Partly covers it"}, but this CV doesn&apos;t say so. Worth adding to the CV you send, in the Master&apos;s wording.
+      </div>
+    </div>
+  );
+}
+
+function LintPanel({ lint }: { lint?: Lint[] }) {
+  if (!lint) return null;
+  if (!lint.length) return <div className="small" style={{ color: "var(--accent-ink)" }}>Wording check: nothing against your Career Master&apos;s rules.</div>;
+  return (
+    <div className="panel-warn">
+      <b>Your wording rules</b>
+      <ul className="tight small">
+        {lint.map((x, i) => (
+          <li key={i}>
+            {x.where}: <b>&ldquo;{x.match}&rdquo;</b> in &ldquo;{x.excerpt}&rdquo;. {x.reason}
+            {x.instead ? ` Instead: ${x.instead}.` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

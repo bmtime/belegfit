@@ -74,3 +74,14 @@ export const fmtDay = (ymd: string) => {
   const [y, m, d] = ymd.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
+
+/** Reads a PDF, Word or text file into plain text on the server (no AI). */
+export async function parseFile(f: File): Promise<{ text: string; format: string; pages?: number; layout?: string }> {
+  const { data } = await supabase().auth.getSession();
+  const body = new FormData();
+  body.append("file", f);
+  const res = await fetch("/api/parse-cv", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body });
+  const json = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
+  if (!res.ok) throw new Error(json.error ?? `Server error ${res.status}`);
+  return json;
+}

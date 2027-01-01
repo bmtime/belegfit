@@ -1,9 +1,12 @@
 import { askJson, type Llm } from "./llm";
-import { badLineRefs, countMatches, cvForPrompt, groundMatches, numberCv, reqKey, ruleVerdict } from "./grounding";
-import { draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
+import { badLineRefs, countMatches, cvForPrompt, groundMatches, normalize, numberCv, reqKey, ruleVerdict } from "./grounding";
+import { groundRules, rulesFromText, type DocRole, type Master, type MasterLine, type WordingRules } from "./master";
+import { docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
 import {
+  DocRolesZ,
   Draft,
   Extract,
+  MasterRulesZ,
   FactCheck,
   Interview,
   Matches,
@@ -25,7 +28,7 @@ export async function runCheck(
   llm: Llm,
   cvText: string,
   ad: string,
-  opts: { extract?: Extract } = {},
+  opts: { extract?: Extract; master?: MasterLine[] } = {},
 ): Promise<CheckResult> {
   if (!cvText.trim()) throw new Error("Add your CV first.");
   if (!ad.trim() && !opts.extract) throw new Error("Paste a job ad first.");
@@ -77,9 +80,45 @@ export async function runCheck(
   );
   trace.push({ step: "verdict", ms: ve.ms, model: ve.model, retried: ve.retried });
 
+  // Career Master: for requirements this CV doesn't fully cover, look for evidence in the Master.
+  let master_hints: CheckResult["master_hints"];
+  const gaps = requirements.filter((q) => matches.find((m) => m.req_id === q.id)?.status !== "matched");
+  if (opts.master?.length && gaps.length) {
+    const mh = await askJson(
+      llm,
+      {
+        task: "match",
+        system: matchPrompt.system,
+        user: matchPrompt.user(
+          JSON.stringify(gaps.map(({ id, text, type, level }) => ({ id, text, type, level }))),
+          opts.master.map((l) => `[${l.n}] ${l.text}`).join("\n"),
+        ),
+      },
+      Matches,
+    );
+    trace.push({ step: "career master", ms: mh.ms, model: mh.model, retried: mh.retried });
+    const asCv = opts.master.map((l) => ({ n: l.n, text: l.text }));
+    const grounded = groundMatches(gaps, mh.data.matches, asCv);
+    master_hints = {};
+    for (const g of grounded) {
+      const cvStatus = matches.find((m) => m.req_id === g.req_id)?.status;
+      // Only worth showing if the Master does better than the CV.
+      if (g.status === "missing" || (g.status === "partial" && cvStatus === "partial")) continue;
+      const line = g.cv_lines[0];
+      master_hints[g.req_id] = {
+        status: g.status as "matched" | "partial",
+        quote: g.quote,
+        line,
+        item: opts.master.find((l) => l.n === line)?.item ?? "",
+        note: g.note,
+      };
+    }
+  }
+
   return {
     extract: { ...ex.data, requirements },
     matches,
+    ...(master_hints ? { master_hints } : {}),
     verdict: ve.data,
     rule_verdict: rule,
     counts: countMatches(matches),
@@ -205,4 +244,31 @@ function evidenceList(requirements: Extract["requirements"], matches: GroundedMa
       quote: m?.quote ?? "",
     };
   });
+}
+
+/** Wording rules from the Master's notes. The AI proposes, code keeps only phrases found in the notes. */
+export async function runMasterRules(llm: Llm, m: Master, masterText: string): Promise<{ rules: WordingRules; by: "ai" | "rules" }> {
+  const notes = [...m.items.flatMap((i) => i.careful.map((c) => `${i.title}: ${c}`)), ...m.rules].join("\n");
+  const fallback = rulesFromText(m);
+  if (!notes.trim()) return { rules: fallback, by: "rules" };
+  try {
+    const r = await askJson(llm, { task: "master-rules", system: masterRulesPrompt.system, user: masterRulesPrompt.user(notes) }, MasterRulesZ);
+    const ai = groundRules({ avoid: r.data.avoid.map((a) => ({ ...a, instead: a.instead || undefined })), led_only: r.data.led_only }, masterText);
+    // Keep anything the simple reader found that the AI missed.
+    const merged = groundRules({ avoid: [...ai.avoid, ...fallback.avoid], led_only: ai.led_only.length ? ai.led_only : fallback.led_only }, masterText);
+    return { rules: merged, by: "ai" };
+  } catch {
+    return { rules: fallback, by: "rules" };
+  }
+}
+
+/** Jobs and schools in one CV, for the consistency check. Values must appear in the CV. */
+export async function runDocRoles(llm: Llm, cvText: string): Promise<{ roles: DocRole[]; schools: string[]; model: string }> {
+  const r = await askJson(llm, { task: "doc-roles", system: docRolesPrompt.system, user: docRolesPrompt.user(cvText.slice(0, MAX_CV)) }, DocRolesZ);
+  const t = normalize(cvText);
+  const inCv = (v: string) => !!v && t.includes(normalize(v));
+  const roles = r.data.roles
+    .filter((x) => inCv(x.title) && inCv(x.org))
+    .map((x) => ({ ...x, start: inCv(x.start) ? x.start : "", end: inCv(x.end) || /present/i.test(x.end) ? x.end : "" }));
+  return { roles, schools: r.data.schools.filter(inCv), model: r.model };
 }

@@ -75,9 +75,15 @@ export type CheckResult = {
   counts: { matched: number; partial: number; missing: number; downgraded: number };
   trace: TraceStep[];
   prompt_version: string;
+  /** Per requirement id: what your Career Master covers that the chosen CV doesn't. */
+  master_hints?: Record<string, MasterHint>;
 };
 
+export type Lint = { kind: "avoid" | "led"; match: string; reason: string; instead?: string; excerpt: string; where: string };
+
 export type DraftResult = {
+  /** Your Career Master's wording rules, checked in code. */
+  lint?: Lint[];
   language: string;
   draft: Draft;
   factcheck: FactCheck;
@@ -101,6 +107,7 @@ export const Interview = z.object({
 export type Interview = z.infer<typeof Interview>;
 
 export type InterviewResult = {
+  lint?: Lint[];
   interview: Interview;
   bad_line_refs: number;
   trace: TraceStep[];
@@ -149,3 +156,14 @@ export type JobFeedback = {
 export const Reassess = Verdict.extend({
   rows: z.array(z.object({ req_id: z.string(), status: z.enum(["matched", "partial", "missing"]), reason: z.string() })),
 });
+
+export const MasterRulesZ = z.object({
+  avoid: z.array(z.object({ phrase: z.string(), reason: z.string(), instead: z.string().optional().default("") })),
+  led_only: z.array(z.string()).default([]),
+});
+export const DocRolesZ = z.object({
+  roles: z.array(z.object({ org: z.string(), title: z.string(), start: z.string().default(""), end: z.string().default("") })),
+  schools: z.array(z.string()).default([]),
+});
+
+export type MasterHint = { status: "matched" | "partial"; quote: string; line: number; item: string; note: string };

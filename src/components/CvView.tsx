@@ -6,6 +6,10 @@ import { supabase } from "@/lib/supabase-client";
 import type { Cv } from "@/lib/types";
 import { callJson } from "./api";
 import { CvPreview } from "./CvPreview";
+import { MasterPanel } from "./MasterPanel";
+import { lintText, shortNames, type WordingRules } from "@/lib/master";
+import type { MasterRow } from "@/lib/master-db";
+import { parseFile } from "./api";
 
 /**
  * Several named CVs (after migration 003), or the single old CV before it.
@@ -13,8 +17,18 @@ import { CvPreview } from "./CvPreview";
 export function CvView({ onSaved }: { onSaved: () => void }) {
   const [cvs, setCvs] = useState<Cv[] | null>(null);
   const [legacy, setLegacy] = useState(false);
-  const [selected, setSelected] = useState<string | "new" | null>(null);
+  const [selected, setSelected] = useState<string | "new" | "master" | null>(null);
   const [error, setError] = useState("");
+  const [master, setMaster] = useState<MasterRow | null>(null);
+  const [noMasterTable, setNoMasterTable] = useState(false);
+  const [bulk, setBulk] = useState("");
+  const many = useRef<HTMLInputElement>(null);
+
+  const loadMaster = useCallback(async () => {
+    const { data, error } = await supabase().from("career_master").select("*").maybeSingle();
+    if (error) setNoMasterTable(isMissingSchema(error.message));
+    setMaster(data?.data?.master ? (data as MasterRow) : null);
+  }, []);
 
   const load = useCallback(async (select?: string) => {
     const { data, error } = await supabase().from("cvs").select("*").order("is_default", { ascending: false }).order("updated_at", { ascending: false });
@@ -26,12 +40,13 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
     }
     const list = (data ?? []) as Cv[];
     setCvs(list);
-    setSelected((cur) => select ?? (cur && cur !== "new" && list.some((c) => c.id === cur) ? cur : list[0]?.id ?? "new"));
+    setSelected((cur) => select ?? (cur === "master" || (cur && cur !== "new" && list.some((c) => c.id === cur)) ? cur : list[0]?.id ?? "new"));
   }, []);
 
   useEffect(() => {
     load();
-  }, [load]);
+    loadMaster();
+  }, [load, loadMaster]);
 
   if (cvs === null) return <div className="muted">Loading…</div>;
   if (legacy) return <LegacyCv onSaved={onSaved} />;
@@ -73,6 +88,40 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
     await load();
   }
 
+  /** Several CV files at once. Names come from the file names, minus the part they all share. */
+  async function uploadMany(files: File[]) {
+    setError("");
+    const bases = files.map((f) => f.name.replace(/\.[^.]+$/, ""));
+    const names = shortNames(bases);
+    const { data: u } = await supabase().auth.getUser();
+    let added = 0;
+    const skipped: string[] = [];
+    let firstId: string | undefined;
+    for (let i = 0; i < files.length; i++) {
+      setBulk(`Reading ${i + 1} of ${files.length}: ${files[i].name}`);
+      try {
+        const p = await parseFile(files[i]);
+        if (/not for submission|internal source document|career master|master inventory/i.test(p.text.slice(0, 600))) {
+          skipped.push(`${files[i].name} looks like your Career Master: upload it under Career Master instead.`);
+          continue;
+        }
+        const { data, error } = await supabase()
+          .from("cvs")
+          .insert({ user_id: u.user?.id, name: names[i], text: p.text, is_default: (cvs?.length ?? 0) + added === 0 })
+          .select()
+          .single();
+        if (error) throw new Error(error.message);
+        firstId ??= (data as Cv).id;
+        added++;
+      } catch (e) {
+        skipped.push(`${files[i].name}: ${(e as Error).message}`);
+      }
+    }
+    setBulk(`Added ${added} CV${added === 1 ? "" : "s"}.${skipped.length ? " " + skipped.join(" ") : ""}`);
+    await load(firstId);
+    if (many.current) many.current.value = "";
+  }
+
   return (
     <>
       <div>
@@ -83,6 +132,10 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
       </div>
 
       <div className="pipeline" role="tablist" aria-label="Your CVs">
+        <button role="tab" className="pill" aria-pressed={selected === "master"} aria-selected={selected === "master"} onClick={() => setSelected("master")} title="Your private full inventory, never used as a CV">
+          Career Master
+          <b>{master ? "private" : "add"}</b>
+        </button>
         {cvs.map((c) => (
           <button key={c.id} role="tab" className="pill" aria-pressed={selected === c.id} aria-selected={selected === c.id} onClick={() => setSelected(c.id)}>
             {c.name}
@@ -92,8 +145,25 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
         <button className="pill" role="tab" aria-pressed={selected === "new"} aria-selected={selected === "new"} onClick={() => setSelected("new")}>
           + New CV
         </button>
+        <input
+          ref={many}
+          type="file"
+          multiple
+          accept=".pdf,.docx,.txt,.md"
+          style={{ display: "none" }}
+          onChange={(e) => e.target.files?.length && uploadMany([...e.target.files])}
+        />
+        <button className="pill" onClick={() => many.current?.click()} title="Pick several PDF or Word files; each becomes a CV">
+          Upload several
+        </button>
       </div>
+      {bulk && <div className="small" style={{ color: "var(--accent-ink)" }}>{bulk}</div>}
       {error && <div className="error">{error}</div>}
+
+      {selected === "master" ? (
+        <MasterPanel row={master} missingTable={noMasterTable} onChange={loadMaster} />
+      ) : (
+      <>
 
       <CvEditor
         key={selected ?? "none"}
@@ -116,7 +186,10 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
             </>
           )
         }
+        rules={master?.data.rules ?? null}
       />
+      </>
+      )}
 
       <details className="card">
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add your LinkedIn profile</summary>
@@ -156,6 +229,7 @@ function CvEditor({
   isNew,
   onSave,
   extra,
+  rules,
 }: {
   initialName: string;
   initialText: string;
@@ -163,6 +237,7 @@ function CvEditor({
   isNew: boolean;
   onSave: (f: { name: string; text: string }) => Promise<void>;
   extra?: React.ReactNode;
+  rules?: WordingRules | null;
 }) {
   const [name, setName] = useState(initialName);
   const [text, setText] = useState(initialText);
@@ -295,6 +370,7 @@ function CvEditor({
       <>
         {toggle}
         {unsaved && <div className="panel-warn small">You have changes that aren&apos;t saved yet. Switch to Edit to save them.</div>}
+        <WordingCheck text={text} rules={rules ?? null} />
         <CvPreview text={text} cvName={name} showLines={showLines} />
         <div className="btns" style={{ alignItems: "center" }}>
           {extra}
@@ -394,5 +470,26 @@ function LegacyCv({ onSaved }: { onSaved: () => void }) {
         }}
       />
     </>
+  );
+}
+
+function WordingCheck({ text, rules }: { text: string; rules: WordingRules | null }) {
+  if (!rules) return null;
+  const issues = lintText(text, rules);
+  if (!issues.length) return <div className="muted small">Wording check: nothing against your Career Master&apos;s rules.</div>;
+  return (
+    <details className="panel-warn" open>
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+        Wording check: {issues.length} thing{issues.length > 1 ? "s" : ""} your Career Master says not to write
+      </summary>
+      <ul className="tight small">
+        {issues.map((x, i) => (
+          <li key={i}>
+            <b>&ldquo;{x.match}&rdquo;</b> in &ldquo;{x.excerpt}&rdquo;. {x.reason}
+            {x.instead ? ` Instead: ${x.instead}.` : ""}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
