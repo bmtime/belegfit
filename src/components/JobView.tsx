@@ -124,8 +124,8 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             Checked {fmtDate(job.created_at)}
             {job.cv_name ? <> against <b>{job.cv_name}</b></> : null} · {job.model} · prompts {job.prompt_version}
           </div>
-          <h1>{r.extract.title || job.title || "Untitled role"}</h1>
-          <div className="muted">{[r.extract.company || job.company, r.extract.location || job.location, r.extract.seniority].filter(Boolean).join(" · ")}</div>
+          <h1>{job.title || r.extract.title || "Untitled role"}</h1>
+          <div className="muted">{[job.company || r.extract.company, job.location || r.extract.location, r.extract.seniority].filter(Boolean).join(" · ")}</div>
           <AdLink job={job} onChange={onChange} />
         </div>
         <div className="btns">

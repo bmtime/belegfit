@@ -48,10 +48,11 @@ export async function POST(req: Request) {
     const row = {
       ad,
       url: url || null,
-      // A re-run keeps what it can't find again (ads often start below the title), instead of wiping it.
-      title: result.extract.title || before?.title || null,
-      company: result.extract.company || before?.company || null,
-      location: result.extract.location || before?.location || null,
+      // A re-run keeps the job's saved title, company and place: the AI may word them differently each
+      // time, or not find them (ads often start below the title). They're only filled in when empty.
+      title: before?.title || result.extract.title || null,
+      company: before?.company || result.extract.company || null,
+      location: before?.location || result.extract.location || null,
       check_result: result,
       agent_verdict: result.verdict.verdict,
       rule_verdict: result.rule_verdict,
