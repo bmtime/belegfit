@@ -71,7 +71,7 @@ export function HowView() {
 
       <div className="card">
         <div className="legend">
-          <span className="flow-step ai mini">AI</span> a language model (Gemini, or Ollama on your computer)
+          <span className="flow-step ai mini">AI</span> a language model (Azure, Gemini, or Ollama on your computer)
           <span className="flow-step code mini">Code, no AI</span> fixed rules: same input, same result
           <span className="flow-step you mini">You</span> your decision
         </div>
@@ -310,13 +310,13 @@ export function HowView() {
         steps={[
           { label: "Your browser", who: "you" },
           { label: "Belegfit server", who: "code", sub: "Vercel" },
-          { label: "AI model", who: "ai", sub: "Gemini or Ollama" },
+          { label: "AI model", who: "ai", sub: "Azure, Gemini or Ollama" },
           { label: "Database", who: "code", sub: "Supabase, row-level security" },
         ]}
       >
         <ul>
           <li>Every table has row-level security: each row belongs to one account and can only be read or changed by it.</li>
-          <li>Sent to the AI: the job ad, the CV you chose, your notes on that job, and the usable lines of your Career Master. Check your AI provider&apos;s terms: Gemini&apos;s free tier may use what you send to improve its products.</li>
+          <li>Sent to the AI: the job ad, the CV you chose, your notes on that job, and the usable lines of your Career Master. Check your AI provider&apos;s terms: Gemini&apos;s free tier may use what you send to improve its products; Azure OpenAI doesn&apos;t use it to train models.</li>
           <li>Job links are fetched by the server with checks that block private network addresses. Text inside ads and CVs is treated as data: prompts tell the AI never to follow instructions found there.</li>
         </ul>
       </Section>

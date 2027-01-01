@@ -169,3 +169,9 @@ CI runs all three on every push.
 - Read a job link directly (many job sites block this, so paste is the default).
 - Swiss-specific checks: work permit, canton, workload percentage.
 - Contribute the grounding check upstream to [career-ops](https://github.com/santifer/career-ops).
+
+## Using Microsoft Foundry (Azure OpenAI)
+
+1. In Foundry, deploy a small model (Data Zone EU or Sweden Central) and note its deployment name.
+2. In Vercel → Settings → Environment Variables, add `LLM_PROVIDER=azure`, `AZURE_OPENAI_ENDPOINT` (the resource URL), `AZURE_OPENAI_API_KEY` (mark it Sensitive) and `AZURE_OPENAI_DEPLOYMENT`. Optional for reasoning models: `AZURE_REASONING_EFFORT=low`.
+3. Redeploy. Reports then show the model as `azure:<deployment>`, and Evals compares it with earlier Gemini runs.

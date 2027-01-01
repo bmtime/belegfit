@@ -114,6 +114,65 @@ function ollama(): Llm {
   };
 }
 
+/**
+ * A model deployed in Microsoft Foundry (Azure OpenAI), through its OpenAI-compatible v1 API.
+ * The endpoint can be given as the resource URL in any of its forms; the deployment name is what
+ * you named the model when you deployed it.
+ */
+export function azureBase(endpoint: string): string {
+  let u = endpoint.trim().replace(/\/+$/, "");
+  u = u.replace(/\/api\/projects\/[^/]+.*$/i, ""); // a Foundry project URL
+  u = u.replace(/\/openai(\/v1)?(\/.*)?$/i, ""); // already ends in /openai or /openai/v1/...
+  if (!/^https:\/\//i.test(u)) throw new Error("AZURE_OPENAI_ENDPOINT should start with https://");
+  return `${u}/openai/v1`;
+}
+
+function azure(): Llm {
+  const endpoint = process.env.AZURE_OPENAI_ENDPOINT;
+  const key = process.env.AZURE_OPENAI_API_KEY;
+  const deployment = process.env.AZURE_OPENAI_DEPLOYMENT;
+  if (!endpoint) throw new Error("AZURE_OPENAI_ENDPOINT is not set. Copy it from the model's page in Foundry.");
+  if (!key) throw new Error("AZURE_OPENAI_API_KEY is not set.");
+  if (!deployment) throw new Error("AZURE_OPENAI_DEPLOYMENT is not set. Use the deployment name you chose in Foundry.");
+  const base = azureBase(endpoint);
+  const effort = process.env.AZURE_REASONING_EFFORT; // optional: minimal, low, medium, high
+  return {
+    name: `azure:${deployment}`,
+    async complete({ system, user }) {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "api-key": key },
+        // No temperature: reasoning models reject it. JSON mode keeps answers parseable.
+        body: JSON.stringify({
+          model: deployment,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          response_format: { type: "json_object" },
+          max_completion_tokens: 8000,
+          ...(effort ? { reasoning_effort: effort } : {}),
+        }),
+        signal: AbortSignal.timeout(55_000),
+      });
+      if (res.status === 429) {
+        const wait = res.headers.get("retry-after");
+        throw new Error(`Azure rate limit reached${wait ? `; try again in ${wait} s` : ""}. Raise the deployment's tokens-per-minute in Foundry if this keeps happening.`);
+      }
+      if (res.status === 401 || res.status === 403) throw new Error("Azure refused the key. Check AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT belong to the same resource.");
+      if (res.status === 404) throw new Error(`Azure can't find a deployment called "${deployment}" at this endpoint. Check AZURE_OPENAI_DEPLOYMENT.`);
+      if (!res.ok) throw new Error(`Azure error ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      const body = (await res.json()) as { choices?: { message?: { content?: string | null }; finish_reason?: string }[] };
+      const c = body.choices?.[0];
+      if (c?.finish_reason === "content_filter") throw new Error("Azure's content filter blocked this answer. Try again, or check the ad text.");
+      if (c?.finish_reason === "length") throw new Error("The answer was cut off (token limit). Try again, or use a lower AZURE_REASONING_EFFORT.");
+      const text = c?.message?.content ?? "";
+      if (!text) throw new Error("Azure returned an empty answer.");
+      return text;
+    },
+  };
+}
+
 /** No model at all: a crude keyword matcher, for tests and for trying the app without keys. */
 function mock(): Llm {
   return { name: "mock", complete: async (call) => mockRespond(call) };
@@ -125,9 +184,11 @@ export function getLlm(provider = process.env.LLM_PROVIDER ?? "gemini"): Llm {
       return gemini();
     case "ollama":
       return ollama();
+    case "azure":
+      return azure();
     case "mock":
       return mock();
     default:
-      throw new Error(`Unknown LLM_PROVIDER "${provider}". Use gemini, ollama or mock.`);
+      throw new Error(`Unknown LLM_PROVIDER "${provider}". Use azure, gemini, ollama or mock.`);
   }
 }
