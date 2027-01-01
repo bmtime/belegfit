@@ -26,8 +26,17 @@ export function cleanText(t: string) {
   return t.replace(BULLET, "").trim();
 }
 
+function isCaps(t: string): boolean {
+  const letters = t.replace(/[^\p{L}]/gu, "");
+  return letters.length >= 4 && letters === letters.toUpperCase();
+}
+
+let capsOnly = false;
+
 function isHeading(l: CvLine): boolean {
   const t = l.text.replace(/[:：]\s*$/, "").trim();
+  // A CV with headings in capitals (PROFILE, EXPERIENCE) uses "Technical Skills" as a group, not a heading.
+  if (capsOnly && !isCaps(t)) return false;
   if (HEADINGS.test(t)) return true;
   const letters = t.replace(/[^\p{L}]/gu, "");
   return letters.length >= 4 && t.length <= 40 && t.split(/\s+/).length <= 4 && letters === letters.toUpperCase() && !/\d/.test(t);
@@ -44,6 +53,8 @@ const isBullet = (l: CvLine) => BULLET.test(l.text) || l.text.length > 110;
 
 export function structureCv(text: string): CvProfile {
   const lines = numberCv(text);
+  capsOnly = false;
+  capsOnly = lines.filter((l) => l.text.length <= 40 && isCaps(l.text) && HEADINGS.test(l.text.replace(/[:：]\s*$/, "").trim())).length >= 2;
   const firstHeading = lines.findIndex(isHeading);
   const head = firstHeading === -1 ? lines.slice(0, Math.min(lines.length, 3)) : lines.slice(0, firstHeading);
   const body = firstHeading === -1 ? lines.slice(head.length) : lines.slice(firstHeading);
@@ -51,7 +62,7 @@ export function structureCv(text: string): CvProfile {
   const profile: CvProfile = { name: null, headline: null, contact: [], summary: [], sections: [] };
   for (const l of head) {
     const item = { n: l.n, text: cleanText(l.text) };
-    if (CONTACT.test(l.text) && l.text.length < 120) profile.contact.push(item);
+    if (CONTACT.test(l.text) && (l.text.length < 120 || /@/.test(l.text))) profile.contact.push(item);
     else if (!profile.name && l.text.length <= 60) profile.name = item;
     else if (!profile.headline && l.text.length <= 140) profile.headline = item;
     else profile.summary.push(item);
@@ -72,7 +83,13 @@ export function structureCv(text: string): CvProfile {
     const next = body[i + 1];
 
     if (dates) {
-      const rest = cleanText(l.text.replace(dates, "").replace(/^[\s,|·•–—-]+|[\s,|·•–—()-]+$/g, ""));
+      const rest = cleanText(
+        l.text
+          .replace(dates, "")
+          .replace(/\(\s*\)/g, "")
+          .replace(/^[\s,|·•–—-]+|[\s,|·•–—-]+$/g, "")
+          .replace(/\s*\(\s*$/, ""),
+      );
       const last = section.entries[section.entries.length - 1];
       // A title line just before this one, with no dates and no points yet, belongs to this entry.
       if (last && !last.dates && last.bullets.length === 0 && last.title) {

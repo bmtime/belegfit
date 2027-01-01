@@ -33,7 +33,17 @@ export type Job = {
   feedback?: JobFeedback | null;
 };
 
-export type Cv = { id: string; name: string; text: string; is_default: boolean; updated_at: string };
+export type Cv = {
+  id: string;
+  name: string;
+  text: string;
+  is_default: boolean;
+  updated_at: string;
+  // From migration 006; undefined until it has been run.
+  file_path?: string | null;
+  file_name?: string | null;
+  file_type?: string | null;
+};
 
 export type Run = {
   id: string;

@@ -119,3 +119,37 @@ export async function loadModels(): Promise<ModelChoice[]> {
   if (!res.ok) return [];
   return ((await res.json()) as { models: ModelChoice[] }).models;
 }
+
+const BUCKET = "cv-files";
+
+/** Keeps the original file of a CV (private to you). Returns false if file storage isn't set up yet (migration 006). */
+export async function saveOriginal(cvId: string, f: File): Promise<boolean> {
+  const sb = supabase();
+  const { data: u } = await sb.auth.getUser();
+  if (!u.user) throw new Error("Not signed in.");
+  const safe = f.name.normalize("NFKD").replace(/[^\w.-]+/g, "_").slice(-80);
+  const path = `${u.user.id}/${cvId}/${safe}`;
+  const up = await sb.storage.from(BUCKET).upload(path, f, { upsert: true, contentType: f.type || undefined });
+  if (up.error) {
+    if (/bucket not found|not found/i.test(up.error.message)) return false;
+    throw new Error(up.error.message);
+  }
+  const { error } = await sb.from("cvs").update({ file_path: path, file_name: f.name, file_type: f.type || null }).eq("id", cvId);
+  if (error) {
+    if (isMissingSchema(error.message)) return false;
+    throw new Error(error.message);
+  }
+  return true;
+}
+
+/** Opens the original file in a new tab through a link that works for one minute. */
+export async function openOriginal(path: string) {
+  const w = window.open("", "_blank");
+  const { data, error } = await supabase().storage.from(BUCKET).createSignedUrl(path, 60);
+  if (error || !data?.signedUrl) {
+    w?.close();
+    throw new Error(error?.message ?? "Couldn't open the file.");
+  }
+  if (w) w.location.href = data.signedUrl;
+  else window.location.href = data.signedUrl;
+}

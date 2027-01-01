@@ -4,12 +4,13 @@ import { numberCv } from "@/lib/grounding";
 import { isMissingSchema, MIGRATION_HINT } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
 import type { Cv } from "@/lib/types";
-import { callJson } from "./api";
+import { callJson, openOriginal, saveOriginal } from "./api";
 import { track } from "./tasks";
 import { CvPreview } from "./CvPreview";
 import { MasterPanel } from "./MasterPanel";
 import { lintText, shortNames, type WordingRules } from "@/lib/master";
 import { unsupportedTerms } from "@/lib/tailor";
+import { fileBase, TEMPLATES, toDoc, toDocx, toHtml, type TemplateId } from "@/lib/cv-export";
 import type { MasterRow } from "@/lib/master-db";
 import { parseFile } from "./api";
 
@@ -55,8 +56,9 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
 
   const cv = cvs.find((c) => c.id === selected) ?? null;
 
-  async function saveCv(fields: { name: string; text: string }) {
+  async function saveCv(fields: { name: string; text: string }): Promise<string> {
     const { data: u } = await supabase().auth.getUser();
+    let id: string;
     if (selected === "new" || !cv) {
       const { data, error } = await supabase()
         .from("cvs")
@@ -64,13 +66,15 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
         .select()
         .single();
       if (error) throw new Error(error.message);
-      await load((data as Cv).id);
+      id = (data as Cv).id;
     } else {
       const { error } = await supabase().from("cvs").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", cv.id);
       if (error) throw new Error(error.message);
-      await load(cv.id);
+      id = cv.id;
     }
+    await load(id);
     onSaved();
+    return id;
   }
 
   async function makeDefault(id: string) {
@@ -114,6 +118,7 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
           .single();
         if (error) throw new Error(error.message);
         firstId ??= (data as Cv).id;
+        await saveOriginal((data as Cv).id, files[i]).catch(() => false);
         added++;
       } catch (e) {
         skipped.push(`${files[i].name}: ${(e as Error).message}`);
@@ -189,6 +194,8 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
           )
         }
         rules={master?.data.rules ?? null}
+        file={cv ? { id: cv.id, path: cv.file_path ?? null, name: cv.file_name ?? null, supported: cv.file_path !== undefined } : null}
+        onFileSaved={() => load(cv?.id)}
         sources={/tailored/i.test(cv?.name ?? "") ? [master?.text ?? "", ...cvs.filter((c) => c.id !== cv?.id).map((c) => c.text)] : null}
       />
       </>
@@ -234,15 +241,19 @@ function CvEditor({
   extra,
   rules,
   sources,
+  file,
+  onFileSaved,
 }: {
   initialName: string;
   initialText: string;
   savedAt: string | null;
   isNew: boolean;
-  onSave: (f: { name: string; text: string }) => Promise<void>;
+  onSave: (f: { name: string; text: string }) => Promise<string>;
   extra?: React.ReactNode;
   rules?: WordingRules | null;
   sources?: string[] | null;
+  file?: { id: string; path: string | null; name: string | null; supported: boolean } | null;
+  onFileSaved?: () => void;
 }) {
   const [name, setName] = useState(initialName);
   const [text, setText] = useState(initialText);
@@ -254,7 +265,8 @@ function CvEditor({
   const [dropped, setDropped] = useState<string[]>([]);
   const [mode, setMode] = useState<"view" | "edit">(initialText.trim() ? "view" : "edit");
   const [showLines, setShowLines] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
 
   async function importLinkedIn(f: File) {
     setBusy("upload");
@@ -278,7 +290,7 @@ function CvEditor({
       setError((e as Error).message);
     } finally {
       setBusy("");
-      if (file.current) file.current.value = "";
+      if (fileInput.current) fileInput.current.value = "";
     }
   }
 
@@ -297,6 +309,7 @@ function CvEditor({
       if (!res.ok) throw new Error(json.error ?? `Server error ${res.status}`);
       setUndo(text);
       setText(json.text);
+      setPendingFile(f);
       if (!name.trim()) setName(f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 60));
       setNote(
         json.layout === "linkedin"
@@ -309,7 +322,7 @@ function CvEditor({
       setError((e as Error).message);
     } finally {
       setBusy("");
-      if (file.current) file.current.value = "";
+      if (fileInput.current) fileInput.current.value = "";
     }
   }
 
@@ -339,8 +352,15 @@ function CvEditor({
     setBusy("save");
     setError("");
     try {
-      await onSave({ name: name.trim(), text });
-      setStatus("Saved.");
+      const id = await onSave({ name: name.trim(), text });
+      let kept = "";
+      if (pendingFile && id) {
+        kept = (await saveOriginal(id, pendingFile).catch(() => false))
+          ? ` The original file (${pendingFile.name}) is kept too.`
+          : " The original file couldn't be kept: file storage isn't set up yet.";
+        setPendingFile(null);
+      }
+      setStatus(`Saved.${kept}`);
       setMode("view");
     } catch (e) {
       setError((e as Error).message);
@@ -375,6 +395,7 @@ function CvEditor({
       <>
         {toggle}
         {unsaved && <div className="panel-warn small">You have changes that aren&apos;t saved yet. Switch to Edit to save them.</div>}
+        <Downloads text={text} cvName={name} file={file ?? null} onFileSaved={onFileSaved} />
         <WordingCheck text={text} rules={rules ?? null} />
         {sources && <SourceCheck text={text} sources={sources} />}
         <CvPreview text={text} cvName={name} showLines={showLines} />
@@ -401,13 +422,13 @@ function CvEditor({
       </label>
       <div className="btns">
         <input
-          ref={file}
+          ref={fileInput}
           type="file"
           accept=".pdf,.docx,.txt,.md,.zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/zip"
           style={{ display: "none" }}
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
         />
-        <button className="btn" disabled={!!busy} onClick={() => file.current?.click()}>
+        <button className="btn" disabled={!!busy} onClick={() => fileInput.current?.click()}>
           {busy === "upload" ? "Reading file…" : "Upload PDF or Word"}
         </button>
         <button className="btn" disabled={!!busy || text.trim().length < 50} onClick={tidy} title="Puts one point per line. Every line is checked against your original.">
@@ -473,6 +494,7 @@ function LegacyCv({ onSaved }: { onSaved: () => void }) {
           if (error) throw new Error(error.message);
           setRow({ text, updated_at: new Date().toISOString() });
           onSaved();
+          return "";
         }}
       />
     </>
@@ -507,6 +529,107 @@ function SourceCheck({ text, sources }: { text: string; sources: string[] }) {
   return (
     <div className="panel-warn small">
       <b>Source check:</b> not found in your Career Master or other CVs: {missing.join(", ")}. Check these before you send this CV.
+    </div>
+  );
+}
+
+/** Download this CV as Word or PDF in a template, and open the original file you uploaded. */
+export function Downloads({ text, cvName, file, onFileSaved }: { text: string; cvName: string; file: { id: string; path: string | null; name: string | null; supported: boolean } | null; onFileSaved?: () => void }) {
+  const [tpl, setTpl] = useState<TemplateId>("modern");
+  const [preview, setPreview] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const attach = useRef<HTMLInputElement>(null);
+  const doc = toDoc(text);
+  const base = fileBase(doc, cvName);
+
+  async function word() {
+    setBusy("word");
+    setMsg("");
+    try {
+      const blob = await toDocx(doc, tpl);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${base}.docx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function pdf() {
+    const w = window.open("", "_blank");
+    if (!w) return setMsg("Your browser blocked the new window. Allow pop-ups for Belegfit and try again.");
+    // The browser names the PDF after the page title.
+    w.document.write(toHtml(doc, tpl, base).replace("</body>", "<script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body>"));
+    w.document.close();
+  }
+
+  async function attachOriginal(f: File) {
+    if (!file) return;
+    setBusy("attach");
+    setMsg("");
+    try {
+      const ok = await saveOriginal(file.id, f);
+      setMsg(ok ? `Kept ${f.name} as the original.` : "File storage isn't set up yet (database script 006).");
+      onFileSaved?.();
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy("");
+      if (attach.current) attach.current.value = "";
+    }
+  }
+
+  return (
+    <div className="card downloads">
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <b style={{ marginRight: 4 }}>Download</b>
+        <select value={tpl} onChange={(e) => setTpl(e.target.value as TemplateId)} aria-label="Template" style={{ width: "auto" }}>
+          {TEMPLATES.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}: {t.hint}
+            </option>
+          ))}
+        </select>
+        <button className="btn" onClick={() => setPreview((p) => !p)}>
+          {preview ? "Hide preview" : "Preview"}
+        </button>
+        <button className="btn primary" disabled={!!busy} onClick={word}>
+          {busy === "word" ? "Making…" : "Word (.docx)"}
+        </button>
+        <button className="btn primary" onClick={pdf} title="Opens a print-ready page: choose Save as PDF">
+          PDF
+        </button>
+      </div>
+      <div className="row muted small" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        {file?.path ? (
+          <>
+            Original file: <b>{file.name}</b>
+            <button className="linkish small" onClick={() => openOriginal(file.path!).catch((e: Error) => setMsg(e.message))}>
+              Open
+            </button>
+          </>
+        ) : file?.supported ? (
+          <>No original file kept for this CV.</>
+        ) : (
+          <>Keeping the original file needs a small database update (script 006).</>
+        )}
+        {file?.supported && (
+          <>
+            <input ref={attach} type="file" accept=".pdf,.docx" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && attachOriginal(e.target.files[0])} />
+            <button className="linkish small" disabled={!!busy} onClick={() => attach.current?.click()}>
+              {file.path ? "Replace original" : "Attach original"}
+            </button>
+          </>
+        )}
+        <span>PDF opens a print page: choose &ldquo;Save as PDF&rdquo;. The file is named {base}.</span>
+      </div>
+      {msg && <div className="small" style={{ color: "var(--accent-ink)" }}>{msg}</div>}
+      {preview && <iframe title="Preview" className="cv-preview-frame" srcDoc={toHtml(doc, tpl, base)} />}
     </div>
   );
 }
