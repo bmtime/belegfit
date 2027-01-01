@@ -107,6 +107,7 @@ You also get "candidate_notes": the candidate's own clarifications on some requi
 - A note is not in the CV. Anything the verdict relies on from a note must also be stated in the CV or application, so add it to "dont_claim" as "Only if your CV or letter says so: …" when it is not in the CV.
 - If a note does not change the picture, say so in the summary.
 - When "fixed_by_candidate" is true, use the candidate's status for that row as final.
+- You may also get "career_master_evidence": lines from the candidate's own private record of their work, each checked to be really in it. Treat it like a note: it is true about the candidate, so it can raise a row's status, but employers only see the CV, so add "Only if your CV or letter says so: …" to "dont_claim" when the CV lacks it.
 - Also return "rows": one entry for each requirement that has a note, with its "req_id", the "status" you now give it (matched, partial or missing) taking the note into account, and a one-sentence "reason". Be honest: a note that adds nothing relevant keeps the status.`,
   user: (payload: string) => `<evidence>\n${payload}\n</evidence>`,
 };

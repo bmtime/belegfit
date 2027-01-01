@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { llmFor } from "@/lib/llm";
+import { loadMasterLines } from "@/lib/master-db";
 import { runReassess } from "@/lib/pipeline";
 import { friendlyDbError, saveRun } from "@/lib/runs";
 import type { CheckResult, JobFeedback } from "@/lib/schemas";
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
     const llm = llmFor(req);
     let result;
     try {
-      result = await runReassess(llm, job.check_result as CheckResult, feedback);
+      result = await runReassess(llm, job.check_result as CheckResult, feedback, await loadMasterLines(db));
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }

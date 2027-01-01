@@ -19,6 +19,14 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const [localBusy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare" | "reassess">("");
   // Still running from before you left the page? Keep its button busy.
   const running = useRunning(job.id);
+  const [hasMaster, setHasMaster] = useState(false);
+  useEffect(() => {
+    supabase()
+      .from("career_master")
+      .select("user_id")
+      .maybeSingle()
+      .then(({ data }) => setHasMaster(!!data));
+  }, []);
   const busy = (localBusy || running?.kind || "") as typeof localBusy;
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<{ id: string; top: number; left: number; width: number; above: boolean } | null>(null);
@@ -192,6 +200,11 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             <h2>Requirement by requirement</h2>
             <a className="small" href="?tab=how#fit">How is this worked out?</a>
           </div>
+          {hasMaster && !r.trace.some((t) => t.step === "career master") && !r.master_hints && (
+            <div className="panel-warn small">
+              This report was made without your Career Master, so it only knows what this CV says. <b>Re-run check</b> to include the Master: it will show where the Master covers what the CV doesn&apos;t. An AI re-check with your notes also looks in the Master now.
+            </div>
+          )}
           <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", () => callApi("/api/reassess", { jobId: job.id }))} />
           {!canNote && <div className="muted small">To add notes on requirements, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}</div>}
           <div className="scroll">
@@ -246,7 +259,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                             {m?.note || "Nothing found."}
                           </span>
                         )}
-                        {r.master_hints?.[q.id] && <MasterHintBox hint={r.master_hints[q.id]} />}
+                        {(r.master_hints?.[q.id] ?? feedback.reassessed?.master?.[q.id]) && (
+                          <MasterHintBox hint={(r.master_hints?.[q.id] ?? feedback.reassessed?.master?.[q.id])!} />
+                        )}
                         {canNote && (
                           <RowNote
                             reqText={q.text}

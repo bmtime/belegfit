@@ -184,3 +184,21 @@ describe("quick CV fit", async () => {
     expect(suggestCv(reqs, [a, b], null)?.cv.name).toBe("Optimizer CV");
   });
 });
+
+describe("re-check with notes uses the Career Master", async () => {
+  const { runCheck, runReassess } = await import("../src/lib/pipeline");
+  const { getLlm } = await import("../src/lib/llm");
+  const { parseMaster, usableLines } = await import("../src/lib/master");
+  const { reqKey } = await import("../src/lib/grounding");
+  it("finds grounded Master evidence for the rows you noted", async () => {
+    const llm = getLlm("mock");
+    const cv = "Alex Example\nBuilt web apps with Ruby and Node.js";
+    const ad = "Engineer\n- Multi-objective optimization of cost and yield";
+    const check = await runCheck(llm, cv, ad); // no Master: like an older report
+    const q = check.extract.requirements[0];
+    const feedback = { rows: { [reqKey(q.text)]: { req_text: q.text, comment: "I did this at Acme", status: null, mode: "ai" as const, at: "" } } };
+    const master = usableLines(parseMaster(MASTER));
+    const r = await runReassess(llm, check, feedback, master);
+    expect(r.master?.[q.id]?.quote).toMatch(/optimization/i);
+  });
+});

@@ -160,15 +160,16 @@ export function HowView() {
         intro="If a row is wrong, say why. Either let the AI re-check the verdict with your notes, or set the row yourself."
         steps={[
           { label: "Your note", who: "you", sub: "e.g. what your degree covered" },
-          { label: "Let AI re-check", who: "ai", sub: "or: Set it myself" },
+          { label: "Let AI re-check", who: "ai", sub: "with your Master; or: Set it myself" },
           { label: "Second verdict", who: "ai", sub: "first verdict kept" },
           { label: "Worth adding to your CV", who: "code" },
         ]}
       >
         <ul>
           <li>
-            <b>Let AI re-check</b> sends all your notes on this job with the evidence; the AI re-decides the rows you noted and gives a new overall
-            verdict. <b>Set it myself</b> uses your status as it is, without AI.
+            <b>Let AI re-check</b> sends all your notes on this job with the evidence. If you have a Career Master, it first looks there for the rows
+            you noted (same matching and grounding check as the CV), so experience your CV leaves out counts too. The AI then re-decides those rows
+            and gives a new overall verdict. <b>Set it myself</b> uses your status as it is, without AI.
           </li>
           <li>
             The agent&apos;s first verdict is never overwritten, so Evals still measures the agent, not you. Re-checks are saved as their own runs

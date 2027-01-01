@@ -147,6 +147,8 @@ export type JobFeedback = {
   reassessed?: {
     verdict: Verdict;
     rows: { req_id: string; status: MatchStatus; reason: string }[];
+    /** Evidence found in your Career Master for the rows you noted (grounded). */
+    master?: Record<string, MasterHint>;
     at: string;
     model: string;
     prompt_version: string;

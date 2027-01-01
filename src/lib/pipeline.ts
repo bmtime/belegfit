@@ -17,6 +17,8 @@ import {
   type GroundedMatch,
   type InterviewResult,
   type JobFeedback,
+  type MasterHint,
+  type Requirement,
   type TraceStep,
 } from "./schemas";
 
@@ -84,34 +86,14 @@ export async function runCheck(
   let master_hints: CheckResult["master_hints"];
   const gaps = requirements.filter((q) => matches.find((m) => m.req_id === q.id)?.status !== "matched");
   if (opts.master?.length && gaps.length) {
-    const mh = await askJson(
-      llm,
-      {
-        task: "match",
-        system: matchPrompt.system,
-        user: matchPrompt.user(
-          JSON.stringify(gaps.map(({ id, text, type, level }) => ({ id, text, type, level }))),
-          opts.master.map((l) => `[${l.n}] ${l.text}`).join("\n"),
-        ),
-      },
-      Matches,
-    );
-    trace.push({ step: "career master", ms: mh.ms, model: mh.model, retried: mh.retried });
-    const asCv = opts.master.map((l) => ({ n: l.n, text: l.text }));
-    const grounded = groundMatches(gaps, mh.data.matches, asCv);
+    const mm = await matchMaster(llm, gaps, opts.master);
+    trace.push({ step: "career master", ms: mm.ms, model: mm.model, retried: mm.retried });
     master_hints = {};
-    for (const g of grounded) {
-      const cvStatus = matches.find((m) => m.req_id === g.req_id)?.status;
+    for (const [id, h] of Object.entries(mm.hints)) {
+      const cvStatus = matches.find((m) => m.req_id === id)?.status;
       // Only worth showing if the Master does better than the CV.
-      if (g.status === "missing" || (g.status === "partial" && cvStatus === "partial")) continue;
-      const line = g.cv_lines[0];
-      master_hints[g.req_id] = {
-        status: g.status as "matched" | "partial",
-        quote: g.quote,
-        line,
-        item: opts.master.find((l) => l.n === line)?.item ?? "",
-        note: g.note,
-      };
+      if (h.status === "partial" && cvStatus === "partial") continue;
+      master_hints[id] = h;
     }
   }
 
@@ -186,7 +168,7 @@ export async function runInterview(llm: Llm, cvText: string, check: CheckResult)
 }
 
 /** The verdict again, with the candidate's notes on requirements. One model call. */
-export async function runReassess(llm: Llm, check: CheckResult, feedback: JobFeedback) {
+export async function runReassess(llm: Llm, check: CheckResult, feedback: JobFeedback, master?: MasterLine[]) {
   const notes = check.extract.requirements
     .map((r) => ({ r, f: feedback.rows[reqKey(r.text)] }))
     .filter((x) => x.f && (x.f.comment.trim() || x.f.status))
@@ -199,6 +181,16 @@ export async function runReassess(llm: Llm, check: CheckResult, feedback: JobFee
       fixed_by_candidate: f!.mode === "manual",
     }));
   if (notes.length === 0) throw new Error("Add a note to at least one requirement first.");
+  // Your Career Master often has what the CV leaves out: look there for the rows you noted.
+  let masterHints: Record<string, MasterHint> = {};
+  let masterMs = 0;
+  if (master?.length) {
+    const noted = check.extract.requirements.filter((q) => notes.some((n) => n.req_id === q.id));
+    const mm = await matchMaster(llm, noted, master);
+    masterHints = mm.hints;
+    masterMs = mm.ms;
+  }
+  const career_master_evidence = Object.entries(masterHints).map(([req_id, h]) => ({ req_id, status: h.status, quote: h.quote, from: h.item }));
   const r = await askJson(
     llm,
     {
@@ -209,6 +201,7 @@ export async function runReassess(llm: Llm, check: CheckResult, feedback: JobFee
           job: jobSummary(check.extract),
           evidence: evidenceList(check.extract.requirements, check.matches),
           candidate_notes: notes,
+          ...(career_master_evidence.length ? { career_master_evidence } : {}),
           rule_verdict: check.rule_verdict,
         }),
       ),
@@ -220,10 +213,11 @@ export async function runReassess(llm: Llm, check: CheckResult, feedback: JobFee
   return {
     verdict,
     rows: rows.filter((x) => noted.has(x.req_id)),
+    ...(Object.keys(masterHints).length ? { master: masterHints } : {}),
     at: new Date().toISOString(),
     model: r.model,
     prompt_version: PROMPT_VERSION,
-    ms: r.ms,
+    ms: r.ms + masterMs,
   };
 }
 
@@ -271,4 +265,28 @@ export async function runDocRoles(llm: Llm, cvText: string): Promise<{ roles: Do
     .filter((x) => inCv(x.title) && inCv(x.org))
     .map((x) => ({ ...x, start: inCv(x.start) ? x.start : "", end: inCv(x.end) || /present/i.test(x.end) ? x.end : "" }));
   return { roles, schools: r.data.schools.filter(inCv), model: r.model };
+}
+
+/** Evidence for some requirements from the Career Master, with the same grounding check as the CV. */
+export async function matchMaster(llm: Llm, reqs: Requirement[], master: MasterLine[]) {
+  const mh = await askJson(
+    llm,
+    {
+      task: "match",
+      system: matchPrompt.system,
+      user: matchPrompt.user(
+        JSON.stringify(reqs.map(({ id, text, type, level }) => ({ id, text, type, level }))),
+        master.map((l) => `[${l.n}] ${l.text}`).join("\n"),
+      ),
+    },
+    Matches,
+  );
+  const grounded = groundMatches(reqs, mh.data.matches, master.map((l) => ({ n: l.n, text: l.text })));
+  const hints: Record<string, MasterHint> = {};
+  for (const g of grounded) {
+    if (g.status === "missing") continue;
+    const line = g.cv_lines[0];
+    hints[g.req_id] = { status: g.status as "matched" | "partial", quote: g.quote, line, item: master.find((l) => l.n === line)?.item ?? "", note: g.note };
+  }
+  return { hints, ms: mh.ms, model: mh.model, retried: mh.retried };
 }
