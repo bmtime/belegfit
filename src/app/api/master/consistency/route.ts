@@ -7,7 +7,7 @@ import { friendlyDbError } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** Compares the jobs, dates and schools in every CV with the Career Master. One AI call per CV. */
 export async function POST(req: Request) {

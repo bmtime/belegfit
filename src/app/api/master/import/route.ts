@@ -7,7 +7,7 @@ import { friendlyDbError } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const Body = z.object({ text: z.string().min(200, "This looks too short for a Career Master.").max(200_000), name: z.string().max(80).optional() });
 

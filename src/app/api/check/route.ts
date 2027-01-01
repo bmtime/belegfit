@@ -8,7 +8,7 @@ import { saveRun } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const Body = z.object({
   ad: z.string().min(20, "The job ad looks too short.").max(40_000),

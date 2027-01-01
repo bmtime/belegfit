@@ -135,26 +135,41 @@ function azure(chosen?: string): Llm {
   if (!key) throw new Error("AZURE_OPENAI_API_KEY is not set.");
   if (!deployment) throw new Error("AZURE_DEPLOYMENTS is not set. List your deployment names from Foundry, e.g. gpt-6-luna,gpt-5.6-terra.");
   const base = azureBase(endpoint);
-  const effort = process.env.AZURE_REASONING_EFFORT; // optional: minimal, low, medium, high
+  // Reasoning models think before answering. "low" keeps a fit check well inside the time limit;
+  // set AZURE_REASONING_EFFORT to minimal, medium or high to change it, or "off" for models without reasoning.
+  const effortSetting = (process.env.AZURE_REASONING_EFFORT ?? "").trim().toLowerCase();
+  let effort: string | null = effortSetting === "off" ? null : effortSetting || "low";
   return {
     name: `azure:${deployment}`,
-    async complete({ system, user }) {
-      const res = await fetch(`${base}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "api-key": key },
-        // No temperature: reasoning models reject it. JSON mode keeps answers parseable.
-        body: JSON.stringify({
-          model: deployment,
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-          response_format: { type: "json_object" },
-          max_completion_tokens: 8000,
-          ...(effort ? { reasoning_effort: effort } : {}),
-        }),
-        signal: AbortSignal.timeout(55_000),
-      });
+    async complete({ task, system, user }) {
+      const t0 = Date.now();
+      const send = () =>
+        fetch(`${base}/chat/completions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "api-key": key },
+          // No temperature: reasoning models reject it. JSON mode keeps answers parseable.
+          body: JSON.stringify({
+            model: deployment,
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: user },
+            ],
+            response_format: { type: "json_object" },
+            max_completion_tokens: 16000,
+            ...(effort ? { reasoning_effort: effort } : {}),
+          }),
+          signal: AbortSignal.timeout(150_000),
+        });
+      let res = await send();
+      // A model without reasoning rejects the setting: drop it and ask again.
+      if (res.status === 400 && effort) {
+        const text = await res.clone().text();
+        if (/reasoning_effort/i.test(text)) {
+          effort = null;
+          res = await send();
+        }
+      }
+      console.log(`[llm] azure:${deployment} ${task} ${res.status} ${Date.now() - t0} ms`);
       if (res.status === 429) {
         const wait = res.headers.get("retry-after");
         throw new Error(`Azure rate limit reached${wait ? `; try again in ${wait} s` : ""}. Raise the deployment's tokens-per-minute in Foundry if this keeps happening.`);

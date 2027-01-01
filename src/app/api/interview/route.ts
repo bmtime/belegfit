@@ -9,7 +9,7 @@ import type { CheckResult } from "@/lib/schemas";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const Body = z.object({ jobId: z.string().uuid() });
 

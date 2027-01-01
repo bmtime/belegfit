@@ -32,7 +32,7 @@ describe("Azure provider", () => {
     expect(url).toBe("https://belegfit.openai.azure.com/openai/v1/chat/completions");
     expect((init.headers as Record<string, string>)["api-key"]).toBe("test-key");
     const body = JSON.parse(init.body as string);
-    expect(body).toMatchObject({ model: "gpt-small", response_format: { type: "json_object" } });
+    expect(body).toMatchObject({ model: "gpt-small", response_format: { type: "json_object" }, reasoning_effort: "low" });
     expect(body.temperature).toBeUndefined();
   });
 

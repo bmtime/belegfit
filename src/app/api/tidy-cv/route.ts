@@ -5,7 +5,7 @@ import { tidyCvPrompt } from "@/lib/prompts";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const Body = z.object({ text: z.string().min(50).max(30_000) });
 const Out = z.object({ lines: z.array(z.string()) });
