@@ -11,3 +11,11 @@ next-env.d.ts
 data/cv.md
 evals/golden.jsonl
 evals/results/
+
+# Never commit real CVs or exports: only the made-up samples in tests/fixtures
+*.docx
+*.pdf
+*.zip
+*.doc
+!tests/fixtures/cv.example.docx
+!tests/fixtures/cv.example.pdf
