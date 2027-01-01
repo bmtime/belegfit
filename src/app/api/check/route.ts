@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { loadCv } from "@/lib/cvs";
+import { docKind } from "@/lib/coverage";
+import { loadAllCvs, loadCv } from "@/lib/cvs";
 import { cleanAdText } from "@/lib/extract-ad";
 import { llmFor } from "@/lib/llm";
-import { runCheck } from "@/lib/pipeline";
+import { runCheckAll, type CheckDoc } from "@/lib/pipeline";
+import type { JobFeedback } from "@/lib/schemas";
 import { loadMasterLines } from "@/lib/master-db";
 import { saveRun } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
@@ -14,7 +16,7 @@ const Body = z.object({
   ad: z.string().min(20, "The job ad looks too short.").max(40_000),
   url: z.string().max(2000).optional(),
   jobId: z.string().uuid().optional(), // re-run an existing job
-  cvId: z.string().uuid().optional(), // which CV to check against; default CV if left out
+  cvId: z.string().uuid().optional(), // the CV the report is written for; else the one the decision picks
 });
 
 export async function POST(req: Request) {
@@ -25,13 +27,35 @@ export async function POST(req: Request) {
     const { url, jobId, cvId } = parsed.data;
     const ad = cleanAdText(parsed.data.ad);
 
-    const cv = await loadCv(db, cvId).catch((e: Error) => {
-      throw new HttpError(400, e.message);
-    });
-    if (!cv) throw new HttpError(400, "Add your CV first, on the My CV tab.");
+    // Everything of yours goes into the check: every CV, your LinkedIn (shown, never suggested) and your Career Master.
+    // A tailored CV counts only for the job it was made for.
+    let tailoredHere: string[] = [];
+    let fb: JobFeedback | null = null;
+    if (jobId) {
+      const prev = await db.from("jobs").select("feedback").eq("id", jobId).maybeSingle();
+      if (!prev.error) fb = ((prev.data as { feedback?: JobFeedback | null } | null)?.feedback ?? null);
+      tailoredHere = fb?.tailored_cv_ids ?? [];
+    }
+    const all = await loadAllCvs(db);
+    let docs: CheckDoc[] = all
+      .filter((c) => c.id)
+      .map((c) => {
+        const kind = docKind(c.name);
+        return { id: c.id!, name: c.name, text: c.text, kind, sendable: kind === "cv" || (kind === "tailored" && tailoredHere.includes(c.id!)) };
+      })
+      .filter((d) => d.kind !== "tailored" || d.sendable || d.id === cvId);
+    if (!docs.length) {
+      // Before migration 003 there's one CV without an id.
+      const one = await loadCv(db, cvId).catch((e: Error) => {
+        throw new HttpError(400, e.message);
+      });
+      if (!one) throw new HttpError(400, "Add your CV first, on the My CV tab.");
+      docs = [{ id: one.id ?? "cv", name: one.name, text: one.text, kind: "cv", sendable: true }];
+    }
+    if (cvId && !docs.some((d) => d.id === cvId)) throw new HttpError(400, "That CV no longer exists. Pick another one.");
 
     const llm = llmFor(req);
-    const result = await runCheck(llm, cv.text, ad, { master: await loadMasterLines(db) });
+    const { result, cv } = await runCheckAll(llm, ad, { docs, master: await loadMasterLines(db), chosenId: cvId });
 
     const row = {
       ad,
@@ -45,16 +69,11 @@ export async function POST(req: Request) {
       model: llm.name,
       prompt_version: result.prompt_version,
       // Only after migration 003, when CVs have ids.
-      ...(cv.id ? { cv_id: cv.id, cv_name: cv.name } : {}),
+      ...(cv.id !== "cv" ? { cv_id: cv.id, cv_name: cv.name } : {}),
     };
 
     // On a re-run, notes stay, but a verdict re-checked against the old report no longer applies.
-    let feedbackReset = {};
-    if (jobId) {
-      const prev = await db.from("jobs").select("feedback").eq("id", jobId).maybeSingle();
-      const fb = (prev.data as { feedback?: { rows?: unknown } | null } | null)?.feedback;
-      if (!prev.error && fb) feedbackReset = { feedback: { ...fb, reassessed: null } };
-    }
+    const feedbackReset = jobId && fb ? { feedback: { ...fb, reassessed: null } } : {};
     const query = jobId
       ? db.from("jobs").update({ ...row, ...feedbackReset, draft_result: null }).eq("id", jobId).select().single()
       : db.from("jobs").insert(row).select().single();

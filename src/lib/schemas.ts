@@ -29,6 +29,15 @@ export const Match = z.object({
   note: z.string(),
 });
 export const Matches = z.object({ matches: z.array(Match) });
+export const PoolMatches = z.object({
+  matches: z.array(
+    z.object({
+      req_id: z.string(),
+      evidence: z.array(z.object({ line: z.string(), quote: z.string(), strength: z.enum(["matched", "partial"]) })).default([]),
+      note: z.string().default(""),
+    }),
+  ),
+});
 export type Match = z.infer<typeof Match>;
 
 /** A match after the grounding check in code. */
@@ -80,6 +89,8 @@ export type CheckResult = {
   master_hints?: Record<string, MasterHint>;
   /** The simple rule's verdict if everything in your Master counted, not just this CV. */
   master_rule_verdict?: VerdictValue;
+  /** v4: how each CV, your Career Master and everything together cover this job, and what to do. */
+  coverage?: import("./coverage").Coverage;
 };
 
 export type Lint = { kind: "avoid" | "led"; match: string; reason: string; instead?: string; excerpt: string; where: string };
@@ -149,6 +160,8 @@ export type RowFeedback = {
 
 export type JobFeedback = {
   rows: Record<string, RowFeedback>;
+  /** CVs tailored for this job. They count only in this job's checks. */
+  tailored_cv_ids?: string[];
   /** A second verdict that takes your notes into account. The agent's own verdict is kept for evals. */
   reassessed?: {
     verdict: Verdict;

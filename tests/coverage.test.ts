@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import { buildPool, decide, groundPool, matchesFor, MASTER_ID, strengths, verdicts, type CoverageDoc } from "../src/lib/coverage";
+import { getLlm } from "../src/lib/llm";
+import { runCheckAll } from "../src/lib/pipeline";
+
+const req = (id: string, text: string, type: "must" | "nice" | "duty" = "must") => ({ id, text, type, category: "skill" as const, level: null, source: "" });
+const docs: CoverageDoc[] = [
+  { id: "po", name: "Technical Product Owner", kind: "cv", sendable: true },
+  { id: "tl", name: "Tech Lead", kind: "cv", sendable: true },
+  { id: "li", name: "LinkedIn", kind: "linkedin", sendable: false },
+  { id: MASTER_ID, name: "Career Master", kind: "master", sendable: false },
+];
+
+describe("the evidence pool", () => {
+  it("sends identical lines once and remembers every CV that has them", () => {
+    const pool = buildPool(
+      [
+        { id: "po", text: "Alex\nBacklog management in Jira\nBuilt ML models" },
+        { id: "tl", text: "Alex\nBacklog management in Jira.\nCode reviews" },
+      ],
+      [{ n: 7, text: "Built ML models", item: "Dietary suite" }],
+    );
+    const jira = pool.find((l) => l.text.startsWith("Backlog"))!;
+    expect(jira.at.map((a) => a.doc)).toEqual(["po", "tl"]);
+    expect(pool.find((l) => l.text === "Built ML models")!.at).toEqual([{ doc: "po", n: 3 }, { doc: MASTER_ID, n: 7 }]);
+    expect(pool.filter((l) => l.text === "Alex")).toHaveLength(1);
+  });
+
+  it("drops quotes that aren't in the line, and fixes the line when the quote is elsewhere", () => {
+    const pool = buildPool([{ id: "po", text: "Backlog management in Jira\nBuilt ML models" }], undefined);
+    const g = groundPool(
+      [req("r1", "Jira"), req("r2", "ML")],
+      [
+        { req_id: "r1", evidence: [{ line: "E2", quote: "management in Jira", strength: "matched" }] },
+        { req_id: "r2", evidence: [{ line: "E2", quote: "invented deep learning platform", strength: "matched" }] },
+      ],
+      pool,
+    );
+    expect(g.rows[0].evidence[0].line).toBe("E1");
+    expect(g.rows[1].evidence).toHaveLength(0);
+    expect(g.rejected).toBe(1);
+  });
+});
+
+function setup(evidence: Record<string, { docs: string[]; s: "matched" | "partial" }[]>, reqs = [req("r1", "A"), req("r2", "B"), req("r3", "C"), req("r4", "D")]) {
+  const rows = strengths(
+    reqs.map((q) => ({ req_id: q.id, note: "", evidence: (evidence[q.id] ?? []).map((e, i) => ({ line: `E${q.id}${i}`, quote: "x y z", strength: e.s, text: `line for ${q.text}`, docs: e.docs })) })),
+    docs,
+  );
+  const v = verdicts(reqs, rows, docs);
+  return { reqs, rows, v, d: decide(reqs, rows, docs, v.byDoc, v.potential) };
+}
+
+describe("the decision", () => {
+  it("send: a CV already gets apply", () => {
+    const { d } = setup({ r1: [{ docs: ["po"], s: "matched" }], r2: [{ docs: ["po"], s: "matched" }], r3: [{ docs: ["po"], s: "matched" }], r4: [{ docs: ["po"], s: "matched" }] });
+    expect(d).toMatchObject({ kind: "send", cv_id: "po" });
+  });
+  it("adjust: the Master fills the gap, and the lines to add come from it", () => {
+    const { d } = setup({
+      r1: [{ docs: ["po"], s: "matched" }],
+      r2: [{ docs: ["po"], s: "matched" }],
+      r3: [{ docs: [MASTER_ID], s: "matched" }],
+      r4: [{ docs: [MASTER_ID], s: "matched" }],
+    });
+    expect(d.kind).toBe("adjust");
+    expect(d.cv_id).toBe("po");
+    expect(d.add.map((a) => [a.req_id, a.from])).toEqual([["r3", MASTER_ID], ["r4", MASTER_ID]]);
+  });
+  it("tailor: everything together gets apply, but every CV misses more than three", () => {
+    const five = ["r1", "r2", "r3", "r4", "r5"].map((id) => req(id, id));
+    const { d } = setup(Object.fromEntries(five.map((q) => [q.id, [{ docs: [MASTER_ID], s: "matched" as const }]])), five);
+    expect(d.kind).toBe("tailor");
+  });
+  it("no_tailor: even everything together misses must-haves, and names them", () => {
+    const { d } = setup({ r1: [{ docs: ["po"], s: "matched" }], r2: [{ docs: ["tl"], s: "matched" }] });
+    expect(d.kind).toBe("no_tailor");
+    expect(d.gaps).toEqual(["C", "D"]);
+    expect(d.cv_id).toBeTruthy();
+  });
+  it("never suggests LinkedIn, even when it's best", () => {
+    const { d } = setup({ r1: [{ docs: ["li"], s: "matched" }], r2: [{ docs: ["li"], s: "matched" }], r3: [{ docs: ["li"], s: "matched" }], r4: [{ docs: ["li"], s: "matched" }] });
+    expect(d.cv_id).not.toBe("li");
+  });
+  it("duties never decide it", () => {
+    const { d } = setup({ r1: [{ docs: ["po"], s: "matched" }] }, [req("r1", "A"), req("r2", "Own the roadmap", "duty"), req("r3", "Manage risks", "duty")]);
+    expect(d.kind).toBe("send");
+  });
+});
+
+describe("the per-CV report", () => {
+  it("uses only that CV's lines, with its own line numbers", () => {
+    const pool = buildPool([{ id: "po", text: "Alex\nBacklog management in Jira" }, { id: "tl", text: "Backlog management in Jira" }], undefined);
+    const reqs = [req("r1", "Jira")];
+    const g = groundPool(reqs, [{ req_id: "r1", evidence: [{ line: "E2", quote: "management in Jira", strength: "matched" }] }], pool);
+    const rows = strengths(g.rows, docs);
+    expect(matchesFor(reqs, rows, pool, "po")[0]).toMatchObject({ status: "matched", cv_lines: [2] });
+    expect(matchesFor(reqs, rows, pool, "tl")[0]).toMatchObject({ status: "matched", cv_lines: [1] });
+  });
+
+  it("runs end to end on the mock model", async () => {
+    const { result, cv } = await runCheckAll(getLlm("mock"), "Senior Product Owner\n- Backlog management in Jira\n- Machine learning products\n- Own the roadmap", {
+      docs: [
+        { id: "po", name: "Technical Product Owner", text: "Alex\nBacklog management in Jira", kind: "cv", sendable: true },
+        { id: "li", name: "LinkedIn", text: "Alex\nMachine learning products", kind: "linkedin", sendable: false },
+      ],
+      master: [{ n: 4, text: "Built machine learning products for 8 markets", item: "Dietary suite" }],
+    });
+    expect(cv.id).toBe("po");
+    expect(result.coverage?.docs.map((d) => d.id)).toEqual(["po", "li", MASTER_ID]);
+    expect(result.prompt_version).toBe("v4");
+    expect(result.trace.map((t) => t.step)).toContain("match (all CVs + Master)");
+  });
+});

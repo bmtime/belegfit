@@ -63,10 +63,13 @@ export function pickBaseCv(
   reqs: Requirement[],
   cvs: CvLite[],
   compare?: { results: { cv_id: string; verdict: "apply" | "stretch" | "skip"; counts: { matched: number; partial: number } }[] } | null,
+  coverage?: { decision: { cv_id: string | null } } | null,
 ): { cv: CvLite; why: string } | null {
   const pool = cvs.filter((c) => !NOT_A_BASE.test(c.name));
   const candidates = pool.length ? pool : cvs;
   if (!candidates.length) return null;
+  const decided = coverage?.decision.cv_id ? candidates.find((c) => c.id === coverage.decision.cv_id) : undefined;
+  if (decided) return { cv: decided, why: "closest of your CVs, from the fit check" };
   const rank = { apply: 0, stretch: 1, skip: 2 } as const;
   const compared = (compare?.results ?? [])
     .filter((r) => candidates.some((c) => c.id === r.cv_id))
@@ -82,7 +85,7 @@ type PlanJob = {
   status: string;
   cv_id?: string | null;
   cv_compare?: Parameters<typeof pickBaseCv>[2];
-  check_result: { extract: { requirements: Requirement[] }; trace: { step: string }[]; master_hints?: unknown; prompt_version?: string } | null;
+  check_result: { extract: { requirements: Requirement[] }; trace: { step: string }[]; master_hints?: unknown; prompt_version?: string; coverage?: unknown } | null;
 };
 
 /**
@@ -100,9 +103,9 @@ export function planRechecks(jobs: PlanJob[], cvs: CvLite[], hasMaster: boolean,
     const used = cvs.find((c) => c.id === j.cv_id);
     const reasons: string[] = [];
     if (!used) reasons.push("its CV was deleted");
-    if (hasMaster && !j.check_result.trace.some((t) => t.step === "career master") && !j.check_result.master_hints) reasons.push("made without your Career Master");
+    if (hasMaster && !j.check_result.coverage && !j.check_result.trace.some((t) => t.step === "career master") && !j.check_result.master_hints) reasons.push("made without your Career Master");
     if (version && j.check_result.prompt_version && j.check_result.prompt_version !== version) reasons.push("made with an older fit check");
-    if (used && best.cv.id !== used.id && quickFit(reqs, best.cv.text).score - quickFit(reqs, used.text).score >= 0.08) reasons.push(`${best.cv.name} looks closer`);
+    if (!j.check_result.coverage && used && best.cv.id !== used.id && quickFit(reqs, best.cv.text).score - quickFit(reqs, used.text).score >= 0.08) reasons.push(`${best.cv.name} looks closer`);
     // Keep the CV it used when that's still fine; only the Master or a deleted CV is the reason.
     const cv = used && !reasons.some((r) => r.endsWith("looks closer")) ? used : best.cv;
     out.push({ jobId: j.id, cv, reasons, pick: reasons.length > 0 && !["rejected", "skipped"].includes(j.status) });

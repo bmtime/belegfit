@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     if (!parsed.success) throw new HttpError(400, "Bad request.");
     const { jobId, baseCvId } = parsed.data;
 
-    const { data: job, error } = await db.from("jobs").select("title, company, cv_id, check_result, cv_compare").eq("id", jobId).single();
+    const { data: job, error } = await db.from("jobs").select("title, company, cv_id, check_result, cv_compare, feedback").eq("id", jobId).single();
     if (error || !job?.check_result) throw new HttpError(404, "Job not found, or not checked yet.");
     const check = job.check_result as CheckResult;
     const cvs = await loadAllCvs(db);
@@ -32,16 +32,20 @@ export async function POST(req: Request) {
 
     // Start from the CV you chose, else the best pick for this job.
     const lite = cvs.map((c) => ({ id: c.id!, name: c.name, text: c.text }));
-    const picked = pickBaseCv(check.extract.requirements, lite, job.cv_compare);
+    const picked = pickBaseCv(check.extract.requirements, lite, job.cv_compare, check.coverage);
     const base = cvs.find((c) => c.id === baseCvId) ?? cvs.find((c) => c.id === picked?.cv.id) ?? cvs[0];
     const others = cvs.filter((c) => c.id !== base.id);
 
     const llm = llmFor(req);
     const result = await runTailor(llm, check, base, others, usableLines(m.data.master, m.confirmed), m.data.rules);
 
-    const name = `${(result.name || `${job.title ?? "Job"} (tailored)`).slice(0, 50)}`;
+    // "(tailored)" in the name keeps it out of other jobs' checks; it counts only for this job.
+    const raw = (result.name || job.title || "Job").replace(/\s*\(tailored\)\s*$/i, "").slice(0, 38);
+    const name = `${raw} (tailored)`;
     const { data: cv, error: insErr } = await db.from("cvs").insert({ user_id: user.id, name, text: result.text, is_default: false }).select("id, name").single();
     if (insErr) throw new HttpError(500, friendlyDbError(insErr.message));
+    const fb = (job.feedback ?? { rows: {} }) as { tailored_cv_ids?: string[] };
+    await db.from("jobs").update({ feedback: { ...fb, tailored_cv_ids: [...(fb.tailored_cv_ids ?? []), cv.id] } }).eq("id", jobId);
     return Response.json({ cv, result });
   } catch (e) {
     return errorResponse(e);

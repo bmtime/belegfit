@@ -27,7 +27,7 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
       .then(({ data }) => {
         const list = (data ?? []) as { id: string; name: string; is_default: boolean }[];
         setCvs(list);
-        if (list[0]) setCvId(list[0].id);
+        // Default: the check looks at all your CVs and writes the report for the best fit.
       });
   }, []);
 
@@ -138,8 +138,9 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
         {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
         {cvs.length > 1 && (
           <label style={{ maxWidth: 360 }}>
-            Check against
+            Report for
             <select value={cvId} onChange={(e) => setCvId(e.target.value)}>
+              <option value="">Best fit (checks all your CVs)</option>
               {cvs.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

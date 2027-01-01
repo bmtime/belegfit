@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { planRechecks, suggestCv, type CvLite, type RecheckPlan } from "@/lib/cv-fit";
+import type { DecisionKind } from "@/lib/coverage";
 import { reqKey } from "@/lib/grounding";
 import { PROMPT_VERSION } from "@/lib/prompts";
 import { supabase } from "@/lib/supabase-client";
@@ -34,6 +35,8 @@ function mustMissing(j: Job): string[] {
     .map((q) => q.text);
 }
 
+const NEXT: Record<DecisionKind, string> = { send: "Send", adjust: "Adjust", tailor: "Tailor", no_tailor: "Don't tailor" };
+
 const modelName = (m: string | null) => (m ? m.replace(/^(azure|gemini|ollama):/, "") : "");
 
 export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id: string) => void; onRefresh?: () => void }) {
@@ -41,6 +44,7 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
   const [verdict, setVerdict] = useState<Verdict | "all">("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>("newest");
+  const [next, setNext] = useState<DecisionKind | "all">("all");
   const [cvs, setCvs] = useState<CvLite[]>([]);
   const tasks = useTasks();
   useEffect(() => {
@@ -70,6 +74,7 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
       (j) =>
         (filter === "all" || j.status === filter) &&
         (verdict === "all" || bestVerdict(j) === verdict) &&
+        (next === "all" || j.check_result?.coverage?.decision.kind === next) &&
         (!needle || [j.title, j.company, j.location].some((x) => x?.toLowerCase().includes(needle))),
     );
     const bySort = {
@@ -82,7 +87,8 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
       follow: (a: Job, b: Job) => (a.follow_up_at ?? "9999").localeCompare(b.follow_up_at ?? "9999"),
     }[sort];
     return [...list].sort(bySort);
-  }, [jobs, filter, verdict, q, sort]);
+  }, [jobs, filter, verdict, next, q, sort]);
+  const nCount = (k: DecisionKind) => jobs.filter((j) => j.check_result?.coverage?.decision.kind === k).length;
 
   return (
     <>
@@ -142,6 +148,16 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
               <option value="stretch">Stretch ({vCount("stretch")})</option>
               <option value="skip">Skip ({vCount("skip")})</option>
             </select>
+            {jobs.some((j) => j.check_result?.coverage) && (
+              <select value={next} onChange={(e) => setNext(e.target.value as DecisionKind | "all")} aria-label="Filter by next step" style={{ width: "auto" }}>
+                <option value="all">Any next step</option>
+                {(Object.keys(NEXT) as DecisionKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {NEXT[k]} ({nCount(k)})
+                  </option>
+                ))}
+              </select>
+            )}
             <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort" style={{ width: "auto" }}>
               <option value="newest">Newest first</option>
               <option value="fit">Best fit first</option>
@@ -220,6 +236,12 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
                       ) : (
                         "—"
                       )}
+                      {r?.coverage && !running && (
+                        <div className="small" style={{ marginTop: 4 }}>
+                          <span className={`next n-${r.coverage.decision.kind}`}>{NEXT[r.coverage.decision.kind]}</span>
+                          {r.coverage.decision.cv_name && r.coverage.decision.kind !== "tailor" && <span className="muted"> {r.coverage.decision.cv_name}</span>}
+                        </div>
+                      )}
                       {r && total > 0 && (
                         <>
                           <div className="fitbar" aria-label={`${r.counts.matched} matched, ${r.counts.partial} partly, ${r.counts.missing} missing of ${total}`}>
@@ -281,7 +303,8 @@ function Mark({ done, label }: { done: boolean; label: string }) {
 
 function CvUsed({ job, cvs }: { job: Job; cvs: CvLite[] }) {
   const gone = cvs.length > 0 && !cvs.some((c) => c.id === job.cv_id);
-  const tip = job.check_result && cvs.length ? suggestCv(job.check_result.extract.requirements, cvs, gone ? null : job.cv_id) : null;
+  // A v4 report already names the CV to use, so the keyword hint is only for older reports.
+  const tip = job.check_result && !job.check_result.coverage && cvs.length ? suggestCv(job.check_result.extract.requirements, cvs, gone ? null : job.cv_id) : null;
   return (
     <div className="small">
       <div>
@@ -289,7 +312,7 @@ function CvUsed({ job, cvs }: { job: Job; cvs: CvLite[] }) {
         {gone && <span style={{ color: "var(--warn-ink)" }}> (since deleted)</span>}
       </div>
       {tip && (
-        <div title={`Quick keyword estimate: ${tip.cv.name} mentions ${tip.covered} of ${tip.total} requirements${tip.usedCovered !== null ? `, the CV used ${tip.usedCovered}` : ""}. Open the job and use Compare my CVs for a real check.`}>
+        <div title={`Quick keyword estimate: ${tip.cv.name} mentions ${tip.covered} of ${tip.total} requirements${tip.usedCovered !== null ? `, the CV used ${tip.usedCovered}` : ""}. Re-run the check for a real answer across all your CVs.`}>
           <span style={{ color: "var(--accent-ink)", fontWeight: 600 }}>
             {gone ? "Re-run with" : "Try"} {tip.cv.name}
           </span>{" "}
@@ -308,13 +331,14 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
   const plan = useMemo(() => planRechecks(jobs, cvs, hasMaster, PROMPT_VERSION), [jobs, cvs, hasMaster]);
   const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
-  const [run, setRun] = useState<{ ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string>; stopped: boolean } | null>(null);
+  const [run, setRun] = useState<{ ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string | null>; stopped: boolean } | null>(null);
   const [stop, setStop] = useState(false);
   const stopRef = useMemo(() => ({ v: false }), []);
   const byId = new Map(jobs.map((j) => [j.id, j]));
   const due = plan.filter((p) => p.pick).length;
   const sel = (p: RecheckPlan) => (picked ? !!picked[p.jobId] : p.pick);
-  const cvOf = (p: RecheckPlan) => cvs.find((c) => c.id === choice[p.jobId]) ?? p.cv;
+  // By default the check itself picks the CV (it looks at all of them); you can still force one.
+  const cvOf = (p: RecheckPlan) => cvs.find((c) => c.id === choice[p.jobId]) ?? null;
   const running = !!run && run.done.length + Object.keys(run.failed).length < run.ids.length && !run.stopped;
 
   async function start() {
@@ -327,7 +351,7 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
       done: [] as string[],
       failed: {} as Record<string, string>,
       before: Object.fromEntries(rows.map((r) => [r.jobId, bestVerdict(byId.get(r.jobId)!)])),
-      cv: Object.fromEntries(rows.map((r) => [r.jobId, cvOf(r).name])),
+      cv: Object.fromEntries(rows.map((r) => [r.jobId, cvOf(r)?.name ?? null])),
       stopped: false,
     };
     setRun({ ...state });
@@ -341,8 +365,8 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
       const j = byId.get(r.jobId)!;
       const cv = cvOf(r);
       try {
-        await track("Fit check", callApi("/api/check", { ad: j.ad, url: j.url ?? undefined, jobId: j.id, cvId: cv.id }), {
-          detail: `${j.title || "Untitled role"} · ${cv.name}`,
+        await track("Fit check", callApi("/api/check", { ad: j.ad, url: j.url ?? undefined, jobId: j.id, cvId: cv?.id }), {
+          detail: `${j.title || "Untitled role"} · ${cv?.name ?? "all your CVs"}`,
           jobId: j.id,
           kind: "rerun",
         });
@@ -385,7 +409,9 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
         )}
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        Each ticked job gets a full new fit check with the CV shown, including your Career Master. The CV is picked by Compare my CVs if you ran it, else by a quick keyword estimate; LinkedIn and tailored CVs aren&apos;t picked, but you can choose them. Your notes stay. Jobs run one at a time, about a minute or two each, and you can leave this page.
+        Each ticked job gets a full new fit check against all your CVs and your Career Master, and the check picks the CV that fits best (never
+        LinkedIn). To force a CV, choose it. Your notes stay; drafts are cleared, since they were written from the old report. Jobs run one at a time,
+        about a minute or two each, and you can leave this page.
       </p>
       <div className="scroll">
         <table className="t">
@@ -394,7 +420,7 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
               <th style={{ width: 30 }} />
               <th>Job</th>
               <th>Now</th>
-              <th>Re-check with</th>
+              <th>CV</th>
               <th>Why</th>
             </tr>
           </thead>
@@ -435,11 +461,18 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
                   <td className="small">
                     {run ? (
                       <>
-                        {run.cv[p.jobId] ?? cvOf(p).name}
+                        {run.cv[p.jobId] ?? "Best fit, decided by the check"}
+                        {st === "done" && j.check_result?.coverage && (
+                          <div>
+                            <span className={`next n-${j.check_result.coverage.decision.kind}`}>{NEXT[j.check_result.coverage.decision.kind]}</span>{" "}
+                            <span className="muted">{j.cv_name}</span>
+                          </div>
+                        )}
                         {st && <div className={st === "failed" ? "err-text" : "muted"}>{st === "failed" ? run.failed[p.jobId] : st === "waiting" ? (run.done.length + Object.keys(run.failed).length === run.ids.indexOf(p.jobId) ? "checking…" : "waiting") : st}</div>}
                       </>
                     ) : (
-                      <select value={cvOf(p).id} onChange={(e) => setChoice({ ...choice, [p.jobId]: e.target.value })} aria-label="CV to use" style={{ width: "auto", maxWidth: 220 }}>
+                      <select value={choice[p.jobId] ?? ""} onChange={(e) => setChoice({ ...choice, [p.jobId]: e.target.value })} aria-label="CV to use" style={{ width: "auto", maxWidth: 220 }}>
+                        <option value="">Best fit (the check decides)</option>
                         {cvs.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}

@@ -1,10 +1,11 @@
 "use client";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ADJUST_LIMIT } from "@/lib/coverage";
 
 type Who = "ai" | "code" | "you";
 type Step = { label: string; who: Who; sub?: string };
 
-const WHO: Record<Who, string> = { ai: "AI", code: "Code, no AI", you: "You" };
+const WHO: Record<Who, string> = { ai: "AI", code: "Code", you: "You" };
 
 function Flow({ steps }: { steps: Step[] }) {
   return (
@@ -27,335 +28,248 @@ function Flow({ steps }: { steps: Step[] }) {
   );
 }
 
-function Section({ id, title, intro, steps, children }: { id: string; title: string; intro: ReactNode; steps: Step[]; children: ReactNode }) {
-  return (
-    <section id={id} className="card how">
-      <h2 style={{ margin: 0 }}>{title}</h2>
-      <p style={{ margin: 0 }}>{intro}</p>
-      <Flow steps={steps} />
-      <details>
-        <summary>The details</summary>
-        <div className="how-details">{children}</div>
-      </details>
-    </section>
-  );
-}
+type Topic = { id: string; title: string; gist: string; steps?: Step[]; body: ReactNode; more?: ReactNode };
 
-const TOC: [string, string][] = [
-  ["fit", "Checking a job"],
-  ["ad", "Where a requirement comes from"],
-  ["notes", "Your notes and the re-check"],
-  ["drafts", "Drafts and interview prep"],
-  ["cvs", "Reading your CVs"],
-  ["master", "Career Master"],
-  ["which-cv", "Which CV to use"],
-  ["tailored", "A tailored CV"],
-  ["evals", "Evals: how far to trust it"],
-  ["data", "Your data"],
+/** Old links (#ad, #which-cv, ...) open the topic that now covers them. */
+const ALIASES: Record<string, string> = { ad: "fit", "which-cv": "decide", master: "material", cvs: "material", tailored: "decide", notes: "fit" };
+
+const JOURNEY: { id: string; n: number; label: string; sub: string }[] = [
+  { id: "material", n: 1, label: "Your material", sub: "CVs, LinkedIn, Career Master" },
+  { id: "fit", n: 2, label: "Check a job", sub: "against all of it at once" },
+  { id: "decide", n: 3, label: "What to do", sub: "send · adjust · tailor · don't" },
+  { id: "apply", n: 4, label: "Apply", sub: "drafts, interview prep" },
+  { id: "evals", n: 5, label: "Learn", sub: "your verdicts test the tool" },
+];
+
+const TOPICS: Topic[] = [
+  {
+    id: "material",
+    title: "1. Your material",
+    gist: "Your CVs, your LinkedIn and your private Career Master. Files are read without AI, so nothing is invented here.",
+    steps: [
+      { label: "Upload", who: "you", sub: "PDF, Word, LinkedIn" },
+      { label: "Read the text", who: "code", sub: "as it is, no AI" },
+      { label: "Career Master", who: "code", sub: "jobs, projects, notes" },
+      { label: "Tick CONFIRM points", who: "you" },
+    ],
+    body: (
+      <ul>
+        <li>
+          <b>CVs</b> are what employers see. <b>LinkedIn</b> is shown next to them for reference but never suggested to send. <b>Your Career Master</b> is
+          private: it&apos;s evidence, never a CV.
+        </li>
+        <li>From the Master, only titles, your role, points, earlier roles, education and skills count. Never the Careful notes, and never a CONFIRM point you haven&apos;t ticked.</li>
+        <li>A consistency check compares jobs, titles and dates across your CVs, LinkedIn and Master, so they don&apos;t contradict each other.</li>
+      </ul>
+    ),
+    more: (
+      <ul>
+        <li>LinkedIn&apos;s PDF is read by its layout (position and font size); its data export (.zip) is read in your browser, skipping messages, connections and personal details.</li>
+        <li>&ldquo;Tidy with AI&rdquo; may only reorder and rejoin lines: each returned line must appear in your original word for word.</li>
+        <li>The Master is read by its headings in capitals, numbered projects, and lines starting &ldquo;Your role:&rdquo;, &ldquo;Best for:&rdquo; and &ldquo;Careful:&rdquo;. Your wording rules (phrases to avoid, where &ldquo;led&rdquo; is allowed) are proposed by AI from your notes and kept only if the phrase is really in the Master.</li>
+      </ul>
+    ),
+  },
+  {
+    id: "fit",
+    title: "2. Check a job",
+    gist: "The AI reads the ad, then matches each requirement against all your material in one go. Code checks every quote.",
+    steps: [
+      { label: "Read the ad", who: "ai", sub: "must · nice · duty" },
+      { label: "Match everything", who: "ai", sub: "all CVs + Master, one call" },
+      { label: "Check quotes", who: "code", sub: "is it really in your text?" },
+      { label: "Per CV + together", who: "code" },
+    ],
+    body: (
+      <ul>
+        <li>
+          <b>Must</b> and <b>nice</b> are what you need to bring. <b>Duties</b> are what you&apos;d do in the job (&ldquo;own the roadmap&rdquo;): shown, but they
+          never decide the verdict.
+        </li>
+        <li>For each requirement the AI quotes the lines that prove it. If a quote isn&apos;t in your text, code drops it. That&apos;s what stops the AI claiming things you never wrote.</li>
+        <li>Hover a requirement, or tap Show in ad, to see the ad&apos;s own words highlighted.</li>
+        <li>If a row is wrong, add a note: let the AI re-check with it, or set the row yourself.</li>
+      </ul>
+    ),
+    more: (
+      <ul>
+        <li>All your lines go in one numbered list. A line that&apos;s in several CVs is sent once and remembers where it lives, so the call stays small.</li>
+        <li>Quotes are compared ignoring case, accents and punctuation, and must be at least 3 characters. A quote found on another line is moved there.</li>
+        <li>
+          The simple rule: <i>apply</i> if no must-have is missing and at most one is partial; <i>skip</i> if two or more are missing; otherwise <i>stretch</i>.
+          The AI then writes its own verdict (summary, strengths, gaps, what not to claim) for the CV the report is for. Both are kept.
+        </li>
+        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v4.</li>
+      </ul>
+    ),
+  },
+  {
+    id: "decide",
+    title: "3. What to do",
+    gist: "Code compares each CV with everything you have, and gives one answer at the top of the job.",
+    steps: [
+      { label: "Each CV", who: "code", sub: "only its own lines" },
+      { label: "Everything", who: "code", sub: "all CVs + Master" },
+      { label: "One decision", who: "code" },
+      { label: "Your choice", who: "you" },
+    ],
+    body: (
+      <>
+        <div className="decide-grid">
+          <div className="next-card">
+            <span className="next n-send">Send</span> A CV you have already meets the must-haves. Send it.
+          </div>
+          <div className="next-card">
+            <span className="next n-adjust">Adjust</span> Everything you have meets them, and one CV gets there by adding up to {ADJUST_LIMIT} points. You
+            see the exact lines to add, with where they come from.
+          </div>
+          <div className="next-card">
+            <span className="next n-tailor">Tailor</span> Everything you have meets them, but every CV misses more. Create a CV for this job.
+          </div>
+          <div className="next-card">
+            <span className="next n-no_tailor">Don&apos;t tailor</span> Even everything you have doesn&apos;t. A new CV wouldn&apos;t change that, so the real gaps are listed.
+          </div>
+        </div>
+        <p className="small" style={{ margin: "8px 0 0" }}>
+          &ldquo;Across all your CVs&rdquo; on each job shows the detail: one column per CV, LinkedIn and Master, with a full dot for matched, a half dot for partly and a small dot for missing.
+        </p>
+      </>
+    ),
+    more: (
+      <ul>
+        <li>Which CV: the best verdict wins, then the most must-haves covered. LinkedIn is never picked. A tailored CV counts only for the job it was made for.</li>
+        <li>Adjust picks the CV needing the fewest must-have additions. Lines come from your Master first, else from another CV.</li>
+        <li>
+          A tailored CV is written from your Master and all your CVs. Every line cites its sources, every number, tool and name must be in your material,
+          dated lines stay unchanged, and your wording rules hold. It&apos;s saved as a new CV linked to that job.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    id: "apply",
+    title: "4. Apply",
+    gist: "Drafts and interview prep are written only from your checked evidence, then checked again.",
+    steps: [
+      { label: "Bullets and letter", who: "ai", sub: "from the evidence" },
+      { label: "Fact check", who: "ai", sub: "claims your CV doesn't support" },
+      { label: "Wording rules", who: "code" },
+    ],
+    body: (
+      <ul>
+        <li>Each bullet cites the CV lines it comes from; code checks those lines exist.</li>
+        <li>A second AI pass lists any claim your CV doesn&apos;t support. Code checks your wording rules.</li>
+        <li>Interview prep gives likely questions, answer outlines from your CV and Master, the gaps they&apos;ll probe, and questions to ask them.</li>
+      </ul>
+    ),
+  },
+  {
+    id: "evals",
+    title: "5. Learn: how far to trust it",
+    gist: "Your own verdicts are the answer key. Evals shows how often the tool agrees with you, per model and version.",
+    steps: [
+      { label: "Tool's verdict", who: "ai" },
+      { label: "Your verdict", who: "you" },
+      { label: "Agreement", who: "code", sub: "per model and version" },
+    ],
+    body: (
+      <ul>
+        <li>The simple rule is the baseline the AI should beat. Rows you rated add a second score per requirement.</li>
+        <li>About 20 of your verdicts give a first useful picture. The test set can be exported to run offline.</li>
+      </ul>
+    ),
+  },
+  {
+    id: "data",
+    title: "Your data",
+    gist: "Kept in your own database, readable only by your account. Only what a step needs is sent to the AI.",
+    body: (
+      <ul>
+        <li>Every table has row-level security: each row belongs to one account.</li>
+        <li>Sent to the AI for a check: the job ad, your CVs, and the usable lines of your Master. Azure OpenAI doesn&apos;t use it to train models; Gemini&apos;s free tier may.</li>
+        <li>Text inside ads and CVs is treated as data: the AI is told never to follow instructions found there.</li>
+      </ul>
+    ),
+  },
 ];
 
 export function HowView() {
+  const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
-    const id = window.location.hash.slice(1);
-    if (id) document.getElementById(id)?.scrollIntoView({ block: "start" });
+    const raw = window.location.hash.slice(1);
+    const id = ALIASES[raw] ?? raw;
+    if (id && TOPICS.some((t) => t.id === id)) {
+      setOpen(id);
+      setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: "start" }), 0);
+    }
   }, []);
+  const go = (id: string) => {
+    setOpen(id);
+    history.replaceState(null, "", `#${id}`);
+    setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  };
 
   return (
     <>
       <div>
         <h1>How Belegfit works</h1>
-        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-          One idea runs through everything: the AI suggests, and code checks. Anything the AI says about you has to be backed by text
-          that really is in your CV, your Career Master or the job ad, and code, not the AI, checks that.
+        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
+          The AI reads and suggests; code checks. Anything said about you must be backed by text that really is in your CVs or Career Master.
         </p>
       </div>
 
-      <div className="card">
-        <div className="legend">
-          <span className="flow-step ai mini">AI</span> a language model (Azure, Gemini, or Ollama on your computer)
-          <span className="flow-step code mini">Code, no AI</span> fixed rules: same input, same result
-          <span className="flow-step you mini">You</span> your decision
-        </div>
-        <nav className="toc" aria-label="On this page">
-          {TOC.map(([id, label]) => (
-            <a key={id} href={`#${id}`}>
-              {label}
-            </a>
-          ))}
-        </nav>
+      <nav className="journey" aria-label="The journey">
+        {JOURNEY.map((j, i) => (
+          <div key={j.id} className="journey-item">
+            <button className="journey-step" aria-current={open === j.id ? "step" : undefined} onClick={() => go(j.id)}>
+              <span className="journey-n">{j.n}</span>
+              <b>{j.label}</b>
+              <span className="muted small">{j.sub}</span>
+            </button>
+            {i < JOURNEY.length - 1 && (
+              <span className="flow-arrow" aria-hidden>
+                →
+              </span>
+            )}
+          </div>
+        ))}
+      </nav>
+
+      <div className="topics">
+        {TOPICS.map((t) => (
+          <details
+            key={t.id}
+            id={t.id}
+            className="card topic"
+            open={open === t.id}
+            onToggle={(e) => {
+              const isOpen = (e.currentTarget as HTMLDetailsElement).open;
+              if (isOpen && open !== t.id) setOpen(t.id);
+              if (!isOpen && open === t.id) setOpen(null);
+            }}
+          >
+            <summary>
+              <b>{t.title}</b>
+              <span className="muted">{t.gist}</span>
+            </summary>
+            <div className="topic-body">
+              {t.steps && <Flow steps={t.steps} />}
+              <div className="how-details">{t.body}</div>
+              {t.more && (
+                <details className="more">
+                  <summary>More detail</summary>
+                  <div className="how-details">{t.more}</div>
+                </details>
+              )}
+            </div>
+          </details>
+        ))}
       </div>
 
-      <Section
-        id="fit"
-        title="Checking a job"
-        intro="An ad and one of your CVs become a verdict in a few steps. The AI reads, matches and judges; code throws out any evidence it can't find in your CV, and gives its own simple verdict to compare with."
-        steps={[
-          { label: "Read the ad", who: "ai", sub: "list each item: must, nice or duty" },
-          { label: "Match with your CV", who: "ai", sub: "quote the CV line for each" },
-          { label: "Grounding check", who: "code", sub: "is the quote really in the CV?" },
-          { label: "Rule verdict", who: "code", sub: "from the must-haves" },
-          { label: "AI verdict", who: "ai", sub: "apply · stretch · skip" },
-          { label: "Career Master", who: "ai", sub: "gaps only; also grounded" },
-          { label: "Your verdict", who: "you", sub: "becomes the test set" },
-        ]}
-      >
-        <ol>
-          <li>
-            <b>Read the ad.</b> The AI lists every distinct requirement, in English, marks it <i>must</i>, <i>nice</i> (only when the ad says
-            &ldquo;a plus&rdquo;, &ldquo;advantage&rdquo; and so on) or <i>duty</i> (a task of the job, like &ldquo;own the roadmap&rdquo;; duties are
-            shown and matched, but don&apos;t count in the fit bar or the verdict), gives language requirements a CEFR level (fluent ≈ C1), and copies the
-            ad&apos;s own words for each one.
-          </li>
-          <li>
-            <b>Match.</b> Your CV is numbered line by line. For each requirement the AI says <i>matched</i>, <i>partial</i> or <i>missing</i>, and
-            must quote the CV line it relies on.
-          </li>
-          <li>
-            <b>Grounding check (code).</b> The quote is compared with your CV, ignoring case, accents and punctuation. If it&apos;s on another line,
-            the line number is corrected. If it isn&apos;t in the CV at all, or is under 3 characters, the row is downgraded to <i>missing</i> and
-            flagged &ldquo;rejected&rdquo;. This is what stops the AI claiming things your CV doesn&apos;t say.
-          </li>
-
-          <li>
-            <b>Verdict.</b> First a simple rule in code: <i>apply</i> if no must-have is missing and at most one is partial; <i>skip</i> if two or more
-            must-haves are missing; otherwise <i>stretch</i>. Then the AI gives its own verdict, with confidence, strengths, gaps, what not to claim
-            and questions for the recruiter, seeing the evidence and the rule&apos;s answer. Both are kept, so you can see when they disagree.
-          </li>
-          <li>
-            <b>Career Master (if you have one).</b> Only for requirements the CV doesn&apos;t fully cover: the same matching, against the usable lines
-            of your Master, with the same grounding check. It&apos;s shown only when the Master does better than the CV, as a green box. It doesn&apos;t change the verdict: the verdict is about the CV you send.
-          </li>
-        </ol>
-        <p>
-          Every AI answer must be valid JSON in a fixed shape. If it isn&apos;t, the AI is asked once more, told exactly what was wrong; a second failure
-          stops the check with an error rather than guessing. Each step&apos;s time, model and retries are in the trace at the bottom of the report.
-          Prompts have a version (now v2), so Evals can compare versions fairly.
-        </p>
-      </Section>
-
-      <Section
-        id="ad"
-        title="Where a requirement comes from"
-        intro="Hover a requirement, or tap Show in ad, to see the ad's own wording highlighted, so you can check the AI read it right."
-        steps={[
-          { label: "AI copies the ad's words", who: "ai" },
-          { label: "Find them in the ad", who: "code", sub: "exact, else closest line" },
-          { label: "Highlight", who: "code" },
-        ]}
-      >
-        <ul>
-          <li>
-            <b>Solid yellow: the ad&apos;s own words.</b> The copied passage was found in the ad, ignoring case, accents and spacing.
-          </li>
-          <li>
-            <b>Dotted underline: closest passage.</b> The words weren&apos;t found exactly (reworded, translated, or a check from before this feature),
-            so code picks the ad line or sentence sharing the most words with the requirement, preferring short, focused lines. Below a minimum overlap
-            it says &ldquo;Not found in the ad text&rdquo;: the AI may have inferred that requirement, so read the ad yourself.
-          </li>
-          <li>HTML from job sites, including encoded tags, is cleaned out when an ad is saved, and again when an older ad is shown.</li>
-        </ul>
-      </Section>
-
-      <Section
-        id="notes"
-        title="Your notes and the re-check"
-        intro="If a row is wrong, say why. Either let the AI re-check the verdict with your notes, or set the row yourself."
-        steps={[
-          { label: "Your note", who: "you", sub: "e.g. what your degree covered" },
-          { label: "Let AI re-check", who: "ai", sub: "with your Master; or: Set it myself" },
-          { label: "Second verdict", who: "ai", sub: "first verdict kept" },
-          { label: "Worth adding to your CV", who: "code" },
-        ]}
-      >
-        <ul>
-          <li>
-            <b>Let AI re-check</b> sends all your notes on this job with the evidence. If you have a Career Master, it first looks there for the rows
-            you noted (same matching and grounding check as the CV), so experience your CV leaves out counts too. The AI then re-decides those rows
-            and gives a new overall verdict. <b>Set it myself</b> uses your status as it is, without AI.
-          </li>
-          <li>
-            The agent&apos;s first verdict is never overwritten, so Evals still measures the agent, not you. Re-checks are saved as their own runs
-            (prompt version &ldquo;v2+notes&rdquo;).
-          </li>
-          <li>
-            Employers only see your CV, not your notes. So notes on rows the CV didn&apos;t fully cover are listed as lines worth adding to the CV.
-          </li>
-        </ul>
-      </Section>
-
-      <Section
-        id="drafts"
-        title="Drafts and interview prep"
-        intro="Drafts are written only from the grounded evidence, then checked twice: by a second AI pass against your CV, and by code against your wording rules."
-        steps={[
-          { label: "Write bullets and letter", who: "ai", sub: "from the evidence" },
-          { label: "Fact check", who: "ai", sub: "claims your CV doesn't support" },
-          { label: "Line references", who: "code", sub: "do the cited lines exist?" },
-          { label: "Wording rules", who: "code", sub: "from your Career Master" },
-        ]}
-      >
-        <ul>
-          <li>Each CV bullet cites the CV lines it comes from. Code counts references to lines that don&apos;t exist.</li>
-          <li>A separate AI call reads the draft and your CV and lists any claim the CV doesn&apos;t support.</li>
-          <li>
-            If you have a Career Master, code checks the bullets, the letter and interview answers against its rules: phrases not to write (whole words
-            only), and &ldquo;led&rdquo; only in sentences mentioning the projects you allowed.
-          </li>
-          <li>Drafts and interview prep also get your Career Master&apos;s usable lines. A bullet built from Master facts is marked, so you add that point to the CV you send; the fact check accepts the Master as support.</li>
-          <li>Interview prep builds questions, answer outlines from your CV and Master lines, the gaps they&apos;ll probe, and questions to ask them.</li>
-        </ul>
-      </Section>
-
-      <Section
-        id="cvs"
-        title="Reading your CVs"
-        intro="Files are read without AI, so nothing can be invented at this step. AI is only used if you press Tidy with AI, and every line it returns is checked."
-        steps={[
-          { label: "PDF, Word or LinkedIn", who: "code", sub: "text comes out as it is" },
-          { label: "Tidy with AI (optional)", who: "ai", sub: "one point per line" },
-          { label: "Line check", who: "code", sub: "each line must be in the original" },
-          { label: "Profile view", who: "code", sub: "headings, entries, chips" },
-        ]}
-      >
-        <ul>
-          <li>
-            <b>LinkedIn&apos;s PDF</b> is recognised by its layout (a sidebar, and your name in the largest text) and read by position and font size:
-            companies, job titles, dates and places each have their own size, wrapped lines are rejoined, page footers dropped.
-          </li>
-          <li>
-            <b>LinkedIn&apos;s data export (.zip)</b> is read in your browser. Only the profile files (positions, education, skills, languages,
-            certifications...) are used; messages, connections, address and birth date are skipped and never uploaded.
-          </li>
-          <li>
-            <b>Tidy with AI</b> may reorder and rejoin lines, but each returned line must appear in your original word for word (spacing ignored).
-            Lines that don&apos;t are left out and listed for you.
-          </li>
-          <li>The profile view only rearranges your own lines by rules (headings, date ranges, bullets), keeping the line numbers reports cite.</li>
-        </ul>
-      </Section>
-
-      <Section
-        id="master"
-        title="Career Master"
-        intro="Your private inventory of everything you've done, never used as a CV. It feeds the fit check, the wording rules and the consistency check."
-        steps={[
-          { label: "Read the document", who: "code", sub: "jobs, projects, notes" },
-          { label: "CONFIRM points", who: "you", sub: "held back until ticked" },
-          { label: "Wording rules", who: "ai", sub: "phrases must be in your notes" },
-          { label: "Consistency", who: "ai", sub: "list roles per CV; code compares" },
-        ]}
-      >
-        <ul>
-          <li>
-            <b>Reading</b> follows your layout: headings in capitals, numbered projects, and lines starting &ldquo;Your role:&rdquo;, &ldquo;Best
-            for:&rdquo; and &ldquo;Careful:&rdquo;. No AI.
-          </li>
-          <li>
-            <b>What the AI may quote</b> from your Master: job and project titles, your role, points, earlier roles, education and skills. Never the
-            Careful and Best-for notes, the wording rules, or a CONFIRM point you haven&apos;t ticked (and the CONFIRM note itself is always cut).
-          </li>
-          <li>
-            <b>Wording rules:</b> the AI proposes phrases to avoid from your Careful notes and rules; code keeps only phrases that really appear in your
-            Master. A simple reader without AI adds anything the AI missed. You can add or remove rules.
-          </li>
-          <li>
-            <b>Consistency:</b> for each CV, the AI lists jobs (employer, title, start, end) and schools, and each value must appear in that CV. Code
-            then compares them with the Master: same month and year (a year alone agrees with any month), same title ignoring brackets, similar
-            school names. Differences are listed; you decide which side to fix.
-          </li>
-        </ul>
-      </Section>
-
-      <Section
-        id="which-cv"
-        title="Which CV to use"
-        intro="A free quick estimate on every job, and a real AI comparison when it matters."
-        steps={[
-          { label: "Quick estimate", who: "code", sub: "keywords, every job" },
-          { label: "Compare my CVs", who: "ai", sub: "full match per CV" },
-          { label: "Re-run with one", who: "you" },
-        ]}
-      >
-        <ul>
-          <li>
-            <b>Quick estimate (no AI):</b> for each requirement, the share of its words (3+ letters, common words left out, similar word endings
-            allowed) found in the CV. A requirement counts as covered at half. Must-haves weigh double. A CV is suggested only if it scores clearly
-            higher (by 0.08) than the one used, or if the CV used was deleted. It favours longer CVs and can&apos;t judge meaning, so treat it as a hint.
-          </li>
-          <li>
-            <b>Compare my CVs:</b> runs the real matching and grounding with each CV on the same requirements (two AI calls per CV), then ranks by
-            verdict and matches.
-          </li>
-          <li>A good habit: pick the CV built for that kind of role, and compare when it disagrees with the estimate.</li>
-        </ul>
-      </Section>
-
-      <Section
-        id="tailored"
-        title="A tailored CV"
-        intro="When none of your CVs tells a job's story, Belegfit builds one for that job from your Career Master and the best lines of all your CVs, then checks every claim against where it came from."
-        steps={[
-          { label: "Closest CV's layout", who: "code", sub: "or the one you pick" },
-          { label: "Write the CV", who: "ai", sub: "every line cites its sources" },
-          { label: "Source check", who: "code", sub: "terms must be in your material" },
-          { label: "Wording rules", who: "code" },
-          { label: "Review and use", who: "you", sub: "saved as a new CV" },
-        ]}
-      >
-        <ul>
-          <li>
-            <b>When it&apos;s suggested:</b> after Compare my CVs, if your Master covers requirements none of your CVs does, or if no CV reaches
-            &ldquo;apply&rdquo;. The report also shows &ldquo;With your Career Master&rdquo; when counting the Master would change the simple rule&apos;s verdict.
-          </li>
-          <li>
-            <b>What the AI may do:</b> copy your name, contact line, headings, employers, job titles with dates and education exactly; write a headline
-            that targets the job title (a label, like your &ldquo;Technical Product Owner&rdquo; header); write the profile and points from your own
-            facts. Every line must cite the lines it comes from: base CV, another CV, or the Master (only usable lines: no Careful notes, no unconfirmed
-            CONFIRM points).
-          </li>
-          <li>
-            <b>What code checks:</b> cited lines exist; every number, tool, name and acronym appears as a whole word in your Master or CVs; no dated line
-            from your CV is missing or changed; your wording rules hold. Anything that fails is listed, and the same source check shows on the CV in
-            My CV.
-          </li>
-          <li>It&apos;s saved as a new CV (not your default) so you can edit it, then re-run the job with it.</li>
-        </ul>
-      </Section>
-
-      <Section
-        id="evals"
-        title="Evals: how far to trust it"
-        intro="Your own verdicts are the answer key. Evals shows how often the agent, and the simple rule, agree with you."
-        steps={[
-          { label: "Agent verdict", who: "ai" },
-          { label: "Your verdict", who: "you" },
-          { label: "Agreement", who: "code", sub: "per model and prompt version" },
-        ]}
-      >
-        <ul>
-          <li>Agreement is counted over jobs where you saved a verdict, grouped by model and prompt version, with the rule-based verdict as a baseline the AI should beat.</li>
-          <li>Rows you rated (with a note or Set it myself) add a second score: how often the agent rated single requirements the way you did, with the disagreements listed. These are good examples for improving prompts.</li>
-          <li>About 20 of your verdicts give a first useful picture. The test set can be exported to run offline.</li>
-        </ul>
-      </Section>
-
-      <Section
-        id="data"
-        title="Your data"
-        intro="Stored in your own Supabase database, readable only by your account. Only what a step needs is sent to the AI."
-        steps={[
-          { label: "Your browser", who: "you" },
-          { label: "Belegfit server", who: "code", sub: "Vercel" },
-          { label: "AI model", who: "ai", sub: "Azure, Gemini or Ollama" },
-          { label: "Database", who: "code", sub: "Supabase, row-level security" },
-        ]}
-      >
-        <ul>
-          <li>Every table has row-level security: each row belongs to one account and can only be read or changed by it.</li>
-          <li>Sent to the AI: the job ad, the CV you chose, your notes on that job, and the usable lines of your Career Master. Check your AI provider&apos;s terms: Gemini&apos;s free tier may use what you send to improve its products; Azure OpenAI doesn&apos;t use it to train models.</li>
-          <li>Job links are fetched by the server with checks that block private network addresses. Text inside ads and CVs is treated as data: prompts tell the AI never to follow instructions found there.</li>
-        </ul>
-      </Section>
+      <p className="muted small" style={{ margin: 0 }}>
+        <span className="flow-step ai mini">AI</span> a language model · <span className="flow-step code mini">Code</span> fixed rules, same input same result ·{" "}
+        <span className="flow-step you mini">You</span> your decision
+      </p>
     </>
   );
 }

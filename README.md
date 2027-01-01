@@ -1,6 +1,6 @@
 # Belegfit
 
-A personal job-fit agent. Paste a job ad, and it tells you whether to **apply, stretch or skip**, with a line from your CV behind every match. It then drafts CV bullets and a cover letter from that evidence only, and a second pass checks the draft for claims your CV doesn't support.
+A personal job-fit agent. Paste a job ad, and it checks it against all your CVs and your private Career Master at once, then tells you what to do: **send** a CV as it is, **adjust** one with a few named lines, **tailor** a new one, or **don't tailor** because the gaps are real. A line from your own material is behind every match. It then drafts CV bullets and a cover letter from that evidence only, and a second pass checks the draft for claims your CV doesn't support.
 
 It's built to answer one question honestly: *should I spend an hour on this application?*
 
@@ -8,7 +8,7 @@ The name comes from *Beleg*, German for proof or receipt: a fit you can back up.
 
 ## Career Master
 
-On My CV, the **Career Master** tab holds your private full inventory (never used as a CV). Upload it as .docx or PDF: headings in capitals, numbered projects, and lines starting "Your role:", "Best for:" and "Careful:". Lines with CONFIRM are held back until you tick them. Belegfit then shows, per requirement, what the Master covers that the chosen CV doesn't; checks drafts, interview answers and CVs against your wording rules in code; and compares titles, dates and schools across your CVs. Needs `supabase/migrations/005_career_master.sql`.
+On My CV, the **Career Master** tab holds your private full inventory (never used as a CV). Upload it as .docx or PDF: headings in capitals, numbered projects, and lines starting "Your role:", "Best for:" and "Careful:". Lines with CONFIRM are held back until you tick them. Every fit check uses it as evidence next to your CVs (it's never sent as a CV), so Belegfit can tell you which lines to add to a CV; checks drafts, interview answers and CVs against your wording rules in code; and compares titles, dates and schools across your CVs. Needs `supabase/migrations/005_career_master.sql`.
 
 ## LinkedIn profile
 
@@ -24,21 +24,24 @@ On My CV, click **Import LinkedIn export (.zip)** and upload the file from Linke
 ## How it works
 
 ```
-job ad ──► 1 extract ──► 2 match ──► grounding check ──► 3 verdict      (fit report)
-              │              │        (code, no AI)          │
-          requirements   CV quotes                     apply / stretch / skip
-              as JSON    + line numbers                + don't-claim list
+job ad ──► 1 extract ──► 2 match ───────────► grounding check ──► per CV + together ──► decision ──► 3 verdict   (fit report, v4)
+              │          all CVs + LinkedIn     (code, no AI)       (code, no AI)       send / adjust /   for the
+          must / nice    + Career Master in                                             tailor / don't    chosen CV
+          / duty         one call, each quote                                           tailor
+                         cites its line
 
 fit report ──► 4 draft ──► 5 fact check                                 (application)
                bullets      second model call
                + letter     lists unsupported claims
 ```
 
+Duties ("own the roadmap") are shown but never decide the verdict. Lines that appear in several CVs are sent once. The decision logic is plain code in `src/lib/coverage.ts`: *send* if a CV already gets apply; *adjust* if everything together gets apply and a CV gets there with up to 3 added must-have points; *tailor* if it needs more; *don't tailor* if even everything together doesn't get apply. LinkedIn is shown for reference but never suggested, and a tailored CV counts only for the job it was made for.
+
 Each model call asks for JSON, validates it with a zod schema and retries once with the error if it's wrong (`src/lib/llm.ts`). Every step is timed and saved with the result.
 
 | Folder | What's in it |
 |---|---|
-| `src/lib/` | Pipeline, prompts, schemas, grounding check, model providers |
+| `src/lib/` | Pipeline, prompts, schemas, grounding check, the v4 decision (`coverage.ts`), model providers |
 | `src/app/api/` | `check` and `draft` endpoints (server side, keys never reach the browser) |
 | `src/components/` | The screens |
 | `supabase/schema.sql` | Tables and row-level security |
@@ -109,7 +112,7 @@ When a new file appears in `supabase/migrations/`, run it once in the SQL Editor
 ## Use it
 
 1. **My CV**: add one CV per kind of role (for example *Product Owner*, *AI Engineer*) plus your general LinkedIn profile (LinkedIn → your profile → **Resources** → **Save to PDF**, then upload it). Upload PDF or Word, or paste. If a PDF comes out jumbled, click **Tidy with AI**: it puts one point per line, and code drops any line whose wording doesn't match your original. Check it and save.
-2. **Check a job**: paste the ad text or link, pick which CV to check against, and click **Check fit**. On the report, **Compare my CVs** shows which CV fits that job best, and **Use this CV** re-runs the report with it.
+2. **Check a job**: paste the ad text or link and click **Check fit**. It checks all your CVs and your Career Master at once. The job page opens with **What to do** (send, adjust, tailor or don't tailor) and **Across all your CVs**, a table of each requirement against each CV. To write the report for another CV, choose it before checking or use **Write this report for …**.
 3. Read the report. Hover a requirement to see the ad's own wording highlighted, or click **Show in ad** to open the full ad at that spot (handy on a phone). On any requirement, **+ Add a note** to say what the CV doesn't (for example what your degree actually covered). Choose **Let AI re-check**, which updates the row and the verdict, or **Set it myself** to just set the status. Then, on the left, **save your own verdict** with one line of reasoning. Try to decide before reading the agent's.
 4. If you apply: **Draft application**, choose the letter language, read the fact check, copy.
 5. **Prepare for interview** on any job: likely questions with answers built from your CV, the gaps they'll probe, and questions to ask them.

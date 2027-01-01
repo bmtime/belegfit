@@ -6,6 +6,8 @@ import { supabase } from "@/lib/supabase-client";
 import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
+import type { Decision, DecisionKind, Strength } from "@/lib/coverage";
+import { shortNames } from "@/lib/master";
 import { MIGRATION_HINT } from "@/lib/runs";
 import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback, TailorResult } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
@@ -105,7 +107,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
       onChange(saved);
       // "Let AI re-check" runs the re-check straight away, with all notes on this job.
       if (note?.mode === "ai") run("reassess", () => callApi("/api/reassess", { jobId: job.id }));
-      else if (Object.keys(rows).length === 0) onChange(await updateJob(job.id, { feedback: { rows: {}, reassessed: null } }));
+      else if (Object.keys(rows).length === 0) onChange(await updateJob(job.id, { feedback: { ...feedback, rows: {}, reassessed: null } }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -142,6 +144,8 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
       </div>
       {error && <div className="error">{error}</div>}
 
+      <DecisionCard job={job} disabled={!!busy} onUse={(cvId) => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId }))} />
+
       <div className="row">
         <div className="side">
           <div className="card">
@@ -156,7 +160,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                 <b>With your Career Master: {r.master_rule_verdict}</b>
                 <span>
                   Counting what your Master shows, the simple rule says <b>{r.master_rule_verdict}</b> instead of {r.rule_verdict}. This CV doesn&apos;t
-                  show it all: a tailored CV would (see &ldquo;Which CV fits best?&rdquo;).
+                  show it all (see &ldquo;What to do&rdquo; and &ldquo;Across all your CVs&rdquo;).
                 </span>
               </div>
             )}
@@ -210,7 +214,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             <h2>Requirement by requirement</h2>
             <a className="small" href="?tab=how#fit">How is this worked out?</a>
           </div>
-          {hasMaster && !r.trace.some((t) => t.step === "career master") && !r.master_hints && (
+          {hasMaster && !r.coverage && !r.trace.some((t) => t.step === "career master") && !r.master_hints && (
             <div className="panel-warn small">
               This report was made without your Career Master, so it only knows what this CV says. <b>Re-run check</b> to include the Master: it will show where the Master covers what the CV doesn&apos;t. An AI re-check with your notes also looks in the Master now.
             </div>
@@ -321,15 +325,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             </div>
           )}
 
-          {"cv_compare" in job && (
-            <CompareCvs
-              job={job}
-              busy={busy === "compare"}
-              disabled={!!busy}
-              onCompare={() => run("compare", () => callApi("/api/compare-cvs", { jobId: job.id }))}
-              onUse={(cvId) => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId }))}
-            />
-          )}
+          <Coverage job={job} disabled={!!busy} onUse={(cvId) => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId }))} />
 
           <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", () => callApi("/api/draft", { jobId: job.id, language }))} />
 
@@ -750,108 +746,6 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
   );
 }
 
-function CompareCvs({ job, busy, disabled, onCompare, onUse }: { job: Job; busy: boolean; disabled: boolean; onCompare: () => void; onUse: (cvId: string) => void }) {
-  const c = job.cv_compare;
-  const [cvs, setCvs] = useState<CvLite[] | null>(null);
-  useEffect(() => {
-    supabase()
-      .from("cvs")
-      .select("id, name, text")
-      .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((x) => x.text.trim())));
-  }, []);
-  const reqs = job.check_result?.extract.requirements ?? [];
-  const quick = (cvs ?? []).map((cv) => ({ cv, ...quickFit(reqs, cv.text) })).sort((a, b) => b.score - a.score);
-  const gone = !!job.cv_name && cvs !== null && !cvs.some((x) => x.id === job.cv_id);
-  const rank = { apply: 0, stretch: 1, skip: 2 } as const;
-  const results = c ? [...c.results].sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.counts.matched - a.counts.matched) : [];
-  return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-        <h2>Which CV fits best?</h2>
-        <button className="btn" disabled={disabled} onClick={onCompare}>
-          {busy ? "Comparing… up to a minute" : c ? "Compare again" : "Compare my CVs"}
-        </button>
-      </div>
-      {gone && (
-        <div className="panel-warn small">
-          This report used <b>{job.cv_name}</b>, which has since been deleted. Re-run it with one of your current CVs below.
-        </div>
-      )}
-      {quick.length > 1 && (
-        <div>
-          <div className="small">
-            <b>Quick estimate</b> <span className="muted">· how many of the {reqs.length} requirements each CV mentions, by keywords. No AI, so treat it as a hint.</span>
-          </div>
-          <div className="quick-fit">
-            {quick.map((q, i) => (
-              <div key={q.cv.id} className="row" style={{ alignItems: "center", gap: 10 }}>
-                <span style={{ width: 190, fontWeight: i === 0 ? 600 : 400 }}>
-                  {q.cv.name}
-                  {q.cv.id === job.cv_id && <span className="muted small"> · used</span>}
-                </span>
-                <div className="bar" style={{ flex: 1, maxWidth: 260 }}>
-                  <div style={{ width: `${Math.round(q.score * 100)}%`, background: i === 0 ? "var(--accent)" : "var(--track2)" }} />
-                </div>
-                <span className="small muted" style={{ width: 44 }}>
-                  {q.covered}/{q.total}
-                </span>
-                {q.cv.id !== job.cv_id && (
-                  <button className="linkish small" disabled={disabled} onClick={() => onUse(q.cv.id)}>
-                    Re-run with this CV
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      {!c && <p className="muted small" style={{ margin: 0 }}>For a real answer, Compare my CVs checks this job against each CV on the same requirements. Two AI calls per CV.</p>}
-      {c && (
-        <>
-          <div className="scroll">
-            <table className="t stack">
-              <thead>
-                <tr>
-                  <th scope="col" style={{ width: "24%" }}>CV</th>
-                  <th scope="col" style={{ width: "12%" }}>Verdict</th>
-                  <th scope="col" style={{ width: "16%" }}>Matched · partial · missing</th>
-                  <th scope="col" style={{ width: "32%" }}>Must-haves missing</th>
-                  <th scope="col" style={{ width: "16%" }}><span className="muted">Action</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {results.map((r) => (
-                  <tr key={r.cv_id}>
-                    <th scope="row">
-                      {r.cv_name}
-                      {r.cv_id === job.cv_id && <div className="muted small">used for this report</div>}
-                    </th>
-                    <td data-l="Verdict"><span className={`chip ${r.verdict}`}>{r.verdict}</span></td>
-                    <td data-l="Counts">{r.counts.matched} · {r.counts.partial} · {r.counts.missing}</td>
-                    <td data-l="Missing">{r.must_missing.length ? r.must_missing.join("; ") : <span className="muted">none</span>}</td>
-                    <td data-l="">
-                      {r.cv_id !== job.cv_id && (
-                        <button className="btn" disabled={disabled} onClick={() => onUse(r.cv_id)}>
-                          Use this CV
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {c.error && <div className="panel-warn small">{c.error}</div>}
-          <div className="muted small">
-            {new Date(c.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {c.model}. &ldquo;Use this CV&rdquo; re-runs the full report with it, so drafts and interview prep use it too.
-          </div>
-        </>
-      )}
-      <Tailor job={job} cvs={cvs} quickTop={quick[0] ? quick[0].covered / Math.max(1, quick[0].total) : 1} disabled={disabled} onUse={onUse} />
-    </div>
-  );
-}
-
 function History({ runs }: { runs: Run[] }) {
   if (runs.length === 0) return null;
   return (
@@ -1047,13 +941,14 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
   const running = useRunning(job.id, "tailor");
   const [base, setBase] = useState<string>("");
   const [changing, setChanging] = useState(false);
-  const pick = cvs ? pickBaseCv(job.check_result?.extract.requirements ?? [], cvs, job.cv_compare) : null;
+  const pick = cvs ? pickBaseCv(job.check_result?.extract.requirements ?? [], cvs, job.cv_compare, job.check_result?.coverage) : null;
   const startName = cvs?.find((c) => c.id === base)?.name ?? pick?.cv.name;
   const [res, setRes] = useState<{ cv: { id: string; name: string }; result: TailorResult } | null>(null);
   const [error, setError] = useState("");
   const covers = job.cv_compare?.master_covers ?? [];
   const bestVerdict = job.cv_compare?.results.map((x) => x.verdict).sort((a, b) => ({ apply: 0, stretch: 1, skip: 2 })[a] - ({ apply: 0, stretch: 1, skip: 2 })[b])[0];
-  const weak = covers.length > 0 || (bestVerdict ? bestVerdict !== "apply" : quickTop < 0.6 || job.agent_verdict !== "apply");
+  const decided = job.check_result?.coverage?.decision.kind;
+  const weak = decided ? decided === "tailor" : covers.length > 0 || (bestVerdict ? bestVerdict !== "apply" : quickTop < 0.6 || job.agent_verdict !== "apply");
 
   async function make() {
     setError("");
@@ -1152,6 +1047,183 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const KIND_TITLE: Record<DecisionKind, (d: Decision, potential: string) => string> = {
+  send: (d) => `Send ${d.cv_name}`,
+  adjust: (d) => `Add ${d.add.filter((a) => a.type === "must").length || d.add.length} point${(d.add.filter((a) => a.type === "must").length || d.add.length) === 1 ? "" : "s"} to ${d.cv_name}, then send it`,
+  tailor: () => "Make a CV for this job",
+  no_tailor: (_d, p) => (p === "skip" ? "Don't tailor: key must-haves are missing" : "Don't tailor: it's a stretch"),
+};
+
+/** v4: one clear answer per job, from all your CVs and your Career Master. */
+function DecisionCard({ job, disabled, onUse }: { job: Job; disabled: boolean; onUse: (cvId: string) => void }) {
+  const c = job.check_result?.coverage;
+  const [copied, setCopied] = useState<string | null>(null);
+  if (!c) return null;
+  const d = c.decision;
+  const reportOther = d.cv_id && job.cv_id && d.cv_id !== job.cv_id;
+  async function copy(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      setTimeout(() => setCopied(null), 1500);
+    } catch {
+      setCopied("failed");
+    }
+  }
+  return (
+    <div className={`card decision d-${d.kind}`}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+        <div className="label">What to do</div>
+        <a className="small" href="?tab=how#decide">How is this decided?</a>
+      </div>
+      <div className="decision-h">{KIND_TITLE[d.kind](d, c.potential)}</div>
+      <p style={{ margin: 0 }}>{d.why}</p>
+
+      {d.kind === "adjust" && d.add.length > 0 && (
+        <ol className="adds">
+          {d.add.map((a) => (
+            <li key={a.req_id}>
+              <div>
+                <b>{a.requirement}</b> <span className="muted small">· {a.type === "must" ? "must-have" : "nice to have"}, {a.now === "partial" ? "only partly" : "not"} in this CV</span>
+              </div>
+              <div className="add-line">
+                <span>&ldquo;{a.text}&rdquo;</span>
+                <button className="linkish small" onClick={() => copy(a.req_id, a.text)}>
+                  {copied === a.req_id ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <div className="muted small">From your {a.from_name}. Reword it to fit the CV; keep the facts.</div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {d.kind === "no_tailor" && d.gaps.length > 0 && (
+        <div className="small">
+          <b>Nothing of yours covers:</b>
+          <ul className="tight">{d.gaps.slice(0, 5).map((g) => <li key={g}>{g}</li>)}</ul>
+        </div>
+      )}
+
+      <div className="btns">
+        {d.kind === "tailor" && (
+          <button className="btn primary" onClick={() => document.getElementById("tailor")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+            Create a tailored CV
+          </button>
+        )}
+        {d.cv_id && d.kind !== "tailor" && (
+          <a className={d.kind === "adjust" ? "btn primary" : "btn"} href={`?tab=cv&cv=${d.cv_id}`}>
+            {d.kind === "adjust" ? `Open ${d.cv_name} to add them` : `Open ${d.cv_name}`}
+          </a>
+        )}
+        {reportOther && (
+          <button className="btn" disabled={disabled} onClick={() => onUse(d.cv_id!)}>
+            Write this report for {d.cv_name}
+          </button>
+        )}
+      </div>
+      <div className="muted small">
+        With everything you have, the simple rule says <b>{c.potential}</b>.{" "}
+        {job.cv_name ? (
+          <>
+            The report below is for <b>{job.cv_name}</b>.
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+const Dot = ({ s }: { s: Strength }) => <span className={`dot d-${s}`} aria-label={s} />;
+
+/** Each requirement against each CV, your LinkedIn and your Career Master. */
+function Coverage({ job, disabled, onUse }: { job: Job; disabled: boolean; onUse: (cvId: string) => void }) {
+  const r = job.check_result!;
+  const c = r.coverage;
+  const [cvs, setCvs] = useState<CvLite[] | null>(null);
+  useEffect(() => {
+    supabase()
+      .from("cvs")
+      .select("id, name, text")
+      .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((x) => x.text.trim())));
+  }, []);
+  const reqs = [...r.extract.requirements].sort((a, b) => Number(a.type === "duty") - Number(b.type === "duty"));
+  const gone = !!job.cv_name && cvs !== null && !cvs.some((x) => x.id === job.cv_id);
+  const names = c ? shortNames(c.docs.map((d) => d.name)) : [];
+  return (
+    <div className="card" id="across">
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+        <h2>Across all your CVs</h2>
+        {c && (
+          <span className="muted small dot-legend">
+            <Dot s="matched" /> matched <Dot s="partial" /> partly <Dot s="missing" /> missing · hover a dot for the line
+          </span>
+        )}
+      </div>
+      {gone && (
+        <div className="panel-warn small">
+          This report used <b>{job.cv_name}</b>, which has since been deleted. Re-run the check.
+        </div>
+      )}
+      {!c ? (
+        <p className="muted small" style={{ margin: 0 }}>
+          This report was made before the check looked at all your CVs and your Career Master together. <b>Re-run check</b> to see how each CV covers
+          this job and what to do.
+        </p>
+      ) : (
+        <div className="scroll">
+          <table className="t coverage">
+            <thead>
+              <tr>
+                <th scope="col">Requirement</th>
+                {c.docs.map((d, i) => (
+                  <th key={d.id} scope="col" className={`cov-h${d.id === job.cv_id ? " cov-used" : ""}${d.id === c.decision.cv_id ? " cov-pick" : ""}`} title={d.name}>
+                    <span>{names[i]}</span>
+                    {d.kind !== "master" && <span className={`chip ${c.verdicts[d.id]}`}>{c.verdicts[d.id]}</span>}
+                    {!d.sendable && d.kind !== "master" && <span className="muted">reference</span>}
+                  </th>
+                ))}
+                <th scope="col" className="cov-h cov-all">
+                  <span>Everything</span>
+                  <span className={`chip ${c.potential}`}>{c.potential}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {reqs.map((q) => {
+                const row = c.rows.find((x) => x.req_id === q.id);
+                return (
+                  <tr key={q.id} className={q.type === "duty" ? "cov-duty" : undefined}>
+                    <th scope="row">
+                      {q.text}
+                      <span className="muted small"> · {q.type === "must" ? "must" : q.type === "duty" ? "duty" : "nice"}</span>
+                    </th>
+                    {c.docs.map((d) => {
+                      const s = row?.by[d.id] ?? "missing";
+                      const ev = row?.evidence.find((e) => e.docs.includes(d.id));
+                      return (
+                        <td key={d.id} className={`cov s-${s}${d.id === job.cv_id ? " cov-used" : ""}`} title={ev ? `${d.name}: “${ev.text}”` : `${d.name}: nothing found`}>
+                          <Dot s={s} />
+                        </td>
+                      );
+                    })}
+                    <td className={`cov s-${row?.potential ?? "missing"} cov-all`}>
+                      <Dot s={row?.potential ?? "missing"} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {c && c.rejected > 0 && <div className="muted small">{c.rejected} quote{c.rejected > 1 ? "s" : ""} from the AI didn&apos;t match your text and {c.rejected > 1 ? "were" : "was"} dropped.</div>}
+      <div id="tailor">
+        <Tailor job={job} cvs={cvs} quickTop={1} disabled={disabled} onUse={onUse} />
+      </div>
     </div>
   );
 }

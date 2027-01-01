@@ -2,7 +2,8 @@ import { askJson, type Llm } from "./llm";
 import { badLineRefs, countMatches, cvForPrompt, groundMatches, normalize, numberCv, reqKey, ruleVerdict } from "./grounding";
 import { unsupportedTerms } from "./tailor";
 import { groundRules, lintText, rulesFromText, type DocRole, type Master, type MasterLine, type WordingRules } from "./master";
-import { tailorPrompt, docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
+import { buildPool, decide, groundPool, masterHintsFor, matchesFor, MASTER_ID, poolForPrompt, strengths, verdicts, type Coverage, type CoverageDoc } from "./coverage";
+import { poolMatchPrompt, tailorPrompt, docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
 import {
   DocRolesZ,
   Draft,
@@ -14,6 +15,7 @@ import {
   FactCheck,
   Interview,
   Matches,
+  PoolMatches,
   Reassess,
   Verdict,
   type CheckResult,
@@ -124,6 +126,96 @@ export async function runCheck(
     counts: countMatches(matches.filter((m) => requirements.find((r) => r.id === m.req_id)?.type !== "duty")),
     trace,
     prompt_version: PROMPT_VERSION,
+  };
+}
+
+export type CheckDoc = { id: string; name: string; text: string; kind: "cv" | "linkedin" | "tailored"; sendable: boolean };
+const MAX_POOL = 90_000;
+
+/**
+ * Fit check v4. Job ad + all your CVs + your Career Master → one match call against everything,
+ * then code works out per CV and for everything together, and decides: send, adjust, tailor or
+ * don't tailor. The report is written for the CV you chose, else the one the decision names.
+ * Three model calls: read the ad, match, verdict.
+ */
+export async function runCheckAll(
+  llm: Llm,
+  ad: string,
+  opts: { docs: CheckDoc[]; master?: MasterLine[]; chosenId?: string },
+): Promise<{ result: CheckResult; cv: CheckDoc }> {
+  if (!opts.docs.length) throw new Error("Add your CV first.");
+  if (!ad.trim()) throw new Error("Paste a job ad first.");
+  const trace: TraceStep[] = [];
+
+  const ex = await askJson(llm, { task: "extract", system: extractPrompt.system, user: extractPrompt.user(ad.slice(0, MAX_AD)) }, Extract);
+  trace.push({ step: "extract", ms: ex.ms, model: ex.model, retried: ex.retried });
+  const requirements = ex.data.requirements.map((r, i) => ({ ...r, id: r.id || `r${i + 1}` }));
+
+  const pool = buildPool(
+    opts.docs.map((d) => ({ id: d.id, text: d.text.slice(0, MAX_CV) })),
+    opts.master,
+  );
+  let text = poolForPrompt(pool);
+  if (text.length > MAX_POOL) text = text.slice(0, MAX_POOL);
+  const pm = await askJson(
+    llm,
+    { task: "match", system: poolMatchPrompt.system, user: poolMatchPrompt.user(JSON.stringify(requirements.map(({ id, text, type, level }) => ({ id, text, type, level }))), text) },
+    PoolMatches,
+  );
+  trace.push({ step: "match (all CVs + Master)", ms: pm.ms, model: pm.model, retried: pm.retried });
+
+  const t0 = Date.now();
+  const docs: CoverageDoc[] = [
+    ...opts.docs.map((d) => ({ id: d.id, name: d.name, kind: d.kind, sendable: d.sendable })),
+    ...(opts.master?.length ? [{ id: MASTER_ID, name: "Career Master", kind: "master" as const, sendable: false }] : []),
+  ];
+  const grounded = groundPool(requirements, pm.data.matches, pool);
+  const rows = strengths(grounded.rows, docs);
+  const v = verdicts(requirements, rows, docs);
+  const decision = decide(requirements, rows, docs, v.byDoc, v.potential);
+  const coverage: Coverage = { docs, rows, verdicts: v.byDoc, potential: v.potential, decision, rejected: grounded.rejected };
+  const chosen =
+    opts.docs.find((d) => d.id === opts.chosenId) ?? opts.docs.find((d) => d.id === decision.cv_id) ?? opts.docs.find((d) => d.sendable) ?? opts.docs[0];
+  const matches = matchesFor(requirements, rows, pool, chosen.id);
+  const rule = ruleVerdict(requirements, matches);
+  trace.push({ step: "grounding check + decision", ms: Date.now() - t0, model: "code", retried: false });
+
+  const ve = await askJson(
+    llm,
+    {
+      task: "verdict",
+      system: verdictPrompt.system,
+      user: verdictPrompt.user(JSON.stringify({ job: jobSummary(ex.data), evidence: evidenceList(requirements, matches), rule_verdict: rule })),
+    },
+    Verdict,
+  );
+  trace.push({ step: "verdict", ms: ve.ms, model: ve.model, retried: ve.retried });
+
+  const master_hints = opts.master?.length ? masterHintsFor(rows, pool, chosen.id) : undefined;
+  const master_rule_verdict = master_hints
+    ? ruleVerdict(
+        requirements,
+        matches.map((m) => {
+          const h = master_hints[m.req_id];
+          return h && (h.status === "matched" || m.status === "missing") ? { ...m, status: h.status } : m;
+        }),
+      )
+    : undefined;
+
+  return {
+    cv: chosen,
+    result: {
+      extract: { ...ex.data, requirements },
+      matches,
+      ...(master_hints ? { master_hints } : {}),
+      ...(master_rule_verdict ? { master_rule_verdict } : {}),
+      coverage,
+      verdict: ve.data,
+      rule_verdict: rule,
+      counts: countMatches(matches.filter((m) => requirements.find((r) => r.id === m.req_id)?.type !== "duty")),
+      trace,
+      prompt_version: PROMPT_VERSION,
+    },
   };
 }
 

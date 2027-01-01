@@ -43,11 +43,13 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
     }
     const list = (data ?? []) as Cv[];
     setCvs(list);
-    setSelected((cur) => select ?? (cur === "master" || (cur && cur !== "new" && list.some((c) => c.id === cur)) ? cur : list[0]?.id ?? "new"));
+    const want = select && (select === "master" || list.some((c) => c.id === select)) ? select : null;
+    setSelected((cur) => want ?? (cur === "master" || (cur && cur !== "new" && list.some((c) => c.id === cur)) ? cur : list[0]?.id ?? "new"));
   }, []);
 
   useEffect(() => {
-    load();
+    // ?tab=cv&cv=<id> opens that CV (links from a job's decision card).
+    load(new URLSearchParams(window.location.search).get("cv") ?? undefined);
     loadMaster();
   }, [load, loadMaster]);
 
