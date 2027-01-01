@@ -21,6 +21,24 @@ const TABS: [View, string][] = [
   ["cv", "My CV"],
 ];
 
+const TAB_VIEWS: View[] = ["home", "check", "jobs", "evals", "cv"];
+const TITLES: Record<View, string> = { home: "Home", check: "Check a job", jobs: "Jobs", evals: "Evals", cv: "My CV", job: "Job" };
+
+/** The view lives in the URL (?tab=jobs, ?job=<id>), so a refresh or a shared link opens the same page. */
+function fromUrl(): { view: View; id: string | null } {
+  const q = new URLSearchParams(window.location.search);
+  const id = q.get("job");
+  if (id) return { view: "job", id };
+  const tab = q.get("tab") as View | null;
+  return { view: tab && TAB_VIEWS.includes(tab) ? tab : "home", id: null };
+}
+
+function urlFor(view: View, id: string | null): string {
+  const path = window.location.pathname;
+  if (view === "job" && id) return `${path}?job=${encodeURIComponent(id)}`;
+  return view === "home" ? path : `${path}?tab=${view}`;
+}
+
 export default function Home() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [view, setView] = useState<View>("home");
@@ -30,14 +48,37 @@ export default function Home() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [incoming, setIncoming] = useState<Incoming | null>(null);
+  const [jobsLoaded, setJobsLoaded] = useState(false);
+
+  const go = useCallback((v: View, id: string | null = null, opts: { replace?: boolean } = {}) => {
+    setView(v);
+    setOpenId(id);
+    const url = urlFor(v, id);
+    if (url !== window.location.pathname + window.location.search) {
+      if (opts.replace) history.replaceState(null, "", url);
+      else history.pushState(null, "", url);
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  // Open the page the URL names, and follow the browser's Back and Forward buttons.
+  useEffect(() => {
+    const apply = () => {
+      const r = fromUrl();
+      setView(r.view);
+      setOpenId(r.id);
+    };
+    apply();
+    window.addEventListener("popstate", apply);
+    return () => window.removeEventListener("popstate", apply);
+  }, []);
 
   // Ads arriving from the phone's share menu (?url=&text=) or the bookmark button (postMessage).
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("url") || q.get("text")) {
       setIncoming({ url: q.get("url") ?? undefined, text: [q.get("title"), q.get("text")].filter(Boolean).join("\n"), from: "share" });
-      setView("check");
-      history.replaceState(null, "", window.location.pathname);
+      go("check", null, { replace: true });
     }
     const onMessage = (e: MessageEvent) => {
       const d = e.data as { type?: string; text?: unknown; url?: unknown } | null;
@@ -48,11 +89,11 @@ export default function Home() {
         url: typeof d.url === "string" && /^https?:\/\//.test(d.url) ? d.url : undefined,
         from: "bookmark",
       });
-      setView("check");
+      go("check");
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [go]);
 
   useEffect(() => {
     let sb;
@@ -81,6 +122,7 @@ export default function Home() {
   const refresh = useCallback(async () => {
     try {
       setJobs(await loadJobs());
+      setJobsLoaded(true);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -91,11 +133,7 @@ export default function Home() {
     if (session) refresh();
   }, [session, refresh]);
 
-  const open = (id: string) => {
-    setOpenId(id);
-    setView("job");
-    window.scrollTo(0, 0);
-  };
+  const open = (id: string) => go("job", id);
   const upsertJob = (j: Job) => {
     setJobs((js) => (js.some((x) => x.id === j.id) ? js.map((x) => (x.id === j.id ? j : x)) : [j, ...js]));
     refreshRuns();
@@ -106,16 +144,20 @@ export default function Home() {
   if (!session) return <Login />;
 
   const job = jobs.find((j) => j.id === openId);
+  if (typeof document !== "undefined") {
+    const t = view === "job" && job?.title ? job.title : TITLES[view];
+    document.title = `${t} · Belegfit`;
+  }
 
   return (
     <>
       <header className="top">
-        <button className="brand" onClick={() => setView("home")} style={{ all: "unset", cursor: "pointer", fontFamily: "'Space Grotesk', Inter, sans-serif", fontWeight: 700, fontSize: 20 }}>
+        <button className="brand" onClick={() => go("home")} style={{ all: "unset", cursor: "pointer", fontFamily: "'Space Grotesk', Inter, sans-serif", fontWeight: 700, fontSize: 20 }}>
           Belegfit
         </button>
         <nav className="tabs" aria-label="Sections">
           {TABS.map(([v, label]) => (
-            <button key={v} className="tab" aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
+            <button key={v} className="tab" aria-current={view === v ? "page" : undefined} onClick={() => go(v)}>
               {label}
             </button>
           ))}
@@ -126,7 +168,7 @@ export default function Home() {
       </header>
       <main className="wrap">
         {error && <div className="error">{error}</div>}
-        {view === "home" && <HomeView jobs={jobs} onOpen={open} go={(v) => { setView(v); window.scrollTo(0, 0); }} />}
+        {view === "home" && <HomeView jobs={jobs} onOpen={open} go={(v) => go(v)} />}
         {view === "check" && (
           <CheckView
             incoming={incoming}
@@ -148,11 +190,11 @@ export default function Home() {
               onChange={upsertJob}
               onDeleted={() => {
                 setJobs((js) => js.filter((x) => x.id !== job.id));
-                setView("jobs");
+                go("jobs", null, { replace: true });
               }}
             />
           ) : (
-            <div className="card muted">Job not found.</div>
+            <div className="card muted">{jobsLoaded ? "This job wasn't found. It may have been deleted." : "Loading…"}</div>
           ))}
       </main>
     </>
