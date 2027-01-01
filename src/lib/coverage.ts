@@ -77,8 +77,23 @@ export function buildPool(cvs: { id: string; text: string }[], master: MasterLin
   return out;
 }
 
+/**
+ * Each line says which sources it's in, as letters (A, B, ... for CVs, M for the Master), so the
+ * AI can give the best line for every source, not just the best few overall. Without this, CVs
+ * that word the same experience differently lose out to whichever wording the AI happened to pick.
+ */
+export function sourceLetters(pool: PoolLine[]): Map<string, string> {
+  const docs: string[] = [];
+  for (const l of pool) for (const a of l.at) if (!docs.includes(a.doc)) docs.push(a.doc);
+  const out = new Map<string, string>();
+  let k = 0;
+  for (const d of docs) out.set(d, d === MASTER_ID ? "M" : String.fromCharCode(65 + (k++ % 26)));
+  return out;
+}
+
 export function poolForPrompt(pool: PoolLine[]): string {
-  return pool.map((l) => `[${l.id}] ${l.text}`).join("\n");
+  const letters = sourceLetters(pool);
+  return pool.map((l) => `[${l.id} · ${l.at.map((a) => letters.get(a.doc)).join(",")}] ${l.text}`).join("\n");
 }
 
 const RANK: Record<Strength, number> = { missing: 0, partial: 1, matched: 2 };

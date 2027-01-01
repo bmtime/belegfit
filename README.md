@@ -24,7 +24,7 @@ On My CV, click **Import LinkedIn export (.zip)** and upload the file from Linke
 ## How it works
 
 ```
-job ad ──► 1 extract ──► 2 match ───────────► grounding check ──► per CV + together ──► decision ──► 3 verdict   (fit report, v5)
+job ad ──► 1 extract ──► 2 match ───────────► grounding check ──► per CV + together ──► decision ──► 3 verdict   (fit report, v6)
               │          all CVs + LinkedIn     (code, no AI)       (code, no AI)       send / adjust /   for the
           must / nice    + Career Master in                                             tailor / don't    chosen CV
           / duty         one call, each quote                                           tailor

@@ -89,6 +89,14 @@ describe("the decision", () => {
   });
 });
 
+describe("source tags", () => {
+  it("label each line with every document it's in", async () => {
+    const { poolForPrompt } = await import("../src/lib/coverage");
+    const pool = buildPool([{ id: "po", text: "Backlog in Jira" }, { id: "tl", text: "Backlog in Jira\nCode reviews" }], [{ n: 1, text: "Code reviews", item: "" }]);
+    expect(poolForPrompt(pool)).toBe("[E1 · A,B] Backlog in Jira\n[E2 · B,M] Code reviews");
+  });
+});
+
 describe("the per-CV report", () => {
   it("uses only that CV's lines, with its own line numbers", () => {
     const pool = buildPool([{ id: "po", text: "Alex\nBacklog management in Jira" }, { id: "tl", text: "Backlog management in Jira" }], undefined);

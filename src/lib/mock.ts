@@ -14,7 +14,7 @@ export function mockRespond(call: LlmCall): string {
     case "match":
       // The v4 match labels lines [E1], [E2], ... and asks for evidence lists.
       return JSON.stringify(
-        /^\[E\d+\]/m.test(between(call.user, "cv"))
+        /^\[E\d+[\] ]/m.test(between(call.user, "cv"))
           ? mockPoolMatch(between(call.user, "requirements"), between(call.user, "cv"))
           : mockMatch(between(call.user, "requirements"), between(call.user, "cv")),
       );
@@ -87,7 +87,7 @@ function mockPoolMatch(reqJson: string, pool: string) {
   const reqs = JSON.parse(reqJson || "[]") as { id: string; text: string }[];
   const lines = pool
     .split("\n")
-    .map((l) => l.match(/^\[(E\d+)\]\s?(.*)$/))
+    .map((l) => l.match(/^\[(E\d+)(?: · [A-Z,]+)?\]\s?(.*)$/))
     .filter((m): m is RegExpMatchArray => !!m)
     .map((m) => ({ id: m[1], text: m[2] }));
   return {
@@ -97,7 +97,7 @@ function mockPoolMatch(reqJson: string, pool: string) {
         .map((l) => ({ ...l, score: words(l.text).filter((w) => rw.has(w)).length }))
         .filter((l) => l.score > 0)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 3);
+        .slice(0, 8);
       return {
         req_id: r.id,
         evidence: scored.map((l) => ({ line: l.id, quote: l.text.split(/\s+/).slice(0, 12).join(" "), strength: l.score >= 2 ? "matched" : "partial" })),

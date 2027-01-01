@@ -99,7 +99,7 @@ const TOPICS: Topic[] = [
           The simple rule: <i>apply</i> if no must-have is missing and at most one is partial; <i>skip</i> if two or more are missing; otherwise <i>stretch</i>.
           The AI then writes its own verdict (summary, strengths, gaps, what not to claim) for the CV the report is for. Both are kept.
         </li>
-        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v5.</li>
+        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v6.</li>
       </ul>
     ),
   },
