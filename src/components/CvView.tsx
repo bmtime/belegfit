@@ -121,16 +121,19 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
       <details className="card">
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add your LinkedIn profile</summary>
         <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>
-          <li>On a computer, open your profile on linkedin.com.</li>
           <li>
-            Under your name, click <b>Resources</b> (or <b>More</b>), then <b>Save to PDF</b>.
+            On linkedin.com, open <b>Settings</b> → <b>Data privacy</b> → <b>Get a copy of your data</b>.
           </li>
           <li>
-            Here, click <b>+ New CV</b>, name it &ldquo;LinkedIn&rdquo;, and upload that PDF. LinkedIn&apos;s PDFs use two columns, so click <b>Tidy with AI</b> before saving.
+            Choose <b>Want something in particular?</b> and tick <b>Positions</b>, <b>Education</b>, <b>Skills</b>, <b>Languages</b> and <b>Profile</b> (or take the whole archive). Click <b>Request archive</b>.
+          </li>
+          <li>LinkedIn emails you a link, usually within minutes. Download the .zip and don&apos;t unzip it.</li>
+          <li>
+            Here, click <b>+ New CV</b>, then <b>Import LinkedIn export (.zip)</b>, check the result and save.
           </li>
         </ol>
         <p className="muted small" style={{ margin: 0 }}>
-          LinkedIn doesn&apos;t let other apps read your full profile directly, so its own PDF export is the reliable way.
+          The export has every job, description, degree and skill exactly as LinkedIn stores them, so nothing needs tidying. The .zip is read in your browser: only those profile files are used, and your messages and connections never leave your device. LinkedIn&apos;s &ldquo;Save to PDF&rdquo; still works too, but it leaves details out.
         </p>
       </details>
     </>
@@ -163,6 +166,33 @@ function CvEditor({
   const [mode, setMode] = useState<"view" | "edit">(initialText.trim() ? "view" : "edit");
   const [showLines, setShowLines] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  const zipFile = useRef<HTMLInputElement>(null);
+
+  async function importLinkedIn(f: File) {
+    setBusy("upload");
+    setError("");
+    setNote("");
+    setDropped([]);
+    try {
+      // Read in the browser: only the profile files are used, nothing else in the export is uploaded.
+      const { importLinkedInZip } = await import("@/lib/linkedin-export");
+      const r = importLinkedInZip(new Uint8Array(await f.arrayBuffer()));
+      setUndo(text);
+      setText(r.text);
+      if (!name.trim()) setName("LinkedIn");
+      const n = (k: string, one: string, many = one + "s") => (r.found[k] ? `${r.found[k]} ${r.found[k] === 1 ? one : many}` : "");
+      const got = [n("positions", "position"), n("education", "school"), n("skills", "skill"), n("languages", "language"), n("certifications", "certification"), n("projects", "project")].filter(Boolean).join(", ");
+      const miss = r.missing.length
+        ? ` Not in this export: ${r.missing.join(", ")}. LinkedIn sometimes sends these in a second, larger export a day later.`
+        : "";
+      setNote(`Imported ${got || "your profile"} from LinkedIn. Only profile files were read; messages, connections and other files in the export were skipped.${miss} Check it, then save.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+      if (zipFile.current) zipFile.current.value = "";
+    }
+  }
 
   async function upload(f: File) {
     setBusy("upload");
@@ -286,6 +316,16 @@ function CvEditor({
         />
         <button className="btn" disabled={!!busy} onClick={() => file.current?.click()}>
           {busy === "upload" ? "Reading file…" : "Upload PDF or Word"}
+        </button>
+        <input
+          ref={zipFile}
+          type="file"
+          accept=".zip,application/zip,application/x-zip-compressed"
+          style={{ display: "none" }}
+          onChange={(e) => e.target.files?.[0] && importLinkedIn(e.target.files[0])}
+        />
+        <button className="btn" disabled={!!busy} onClick={() => zipFile.current?.click()} title="The .zip from LinkedIn: Settings → Data privacy → Get a copy of your data">
+          Import LinkedIn export (.zip)
         </button>
         <button className="btn" disabled={!!busy || text.trim().length < 50} onClick={tidy} title="Puts one point per line. Every line is checked against your original.">
           {busy === "tidy" ? "Tidying…" : "Tidy with AI"}

@@ -6,6 +6,10 @@ It's built to answer one question honestly: *should I spend an hour on this appl
 
 The name comes from *Beleg*, German for proof or receipt: a fit you can back up.
 
+## LinkedIn profile
+
+On My CV, click **Import LinkedIn export (.zip)** and upload the file from LinkedIn (Settings → Data privacy → Get a copy of your data). It's read in the browser: only Profile, Positions, Education, Skills, Languages, Certifications, Projects and similar files are used; messages and connections are skipped and never uploaded.
+
 ## What makes it different
 
 - **Every match is checked in code.** The model must quote your CV word for word. If the quote isn't there, the match is downgraded to "missing", whatever the model said. See `src/lib/grounding.ts`.
