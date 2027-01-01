@@ -77,16 +77,32 @@ function stripNoise(html: string): string {
     .replace(/<!--[\s\S]*?-->/g, " ");
 }
 
+const TAG = /<\/?(p|br|li|ul|ol|div|b|strong|em|i|u|span|h[1-6]|table|tr|td|section|article)\b[^>]*>/i;
+const ENCODED_TAG = /&lt;\/?(p|br|li|ul|ol|div|b|strong|em|i|u|span|h[1-6])\b/i;
+
+/**
+ * Cleans ad text that still holds HTML, as many job sites send their description
+ * as HTML, sometimes with the tags encoded (&lt;p&gt;). Plain text is left alone.
+ */
+export function cleanAdText(s: string): string {
+  if (!TAG.test(s) && !ENCODED_TAG.test(s)) return s;
+  return htmlToText(s);
+}
+
 /** Block-level tags become line breaks, list items become bullets, entities are decoded. */
 export function htmlToText(html: string): string {
+  // Encoded tags (&lt;p&gt;) would survive tag stripping, so decode those first.
+  if (ENCODED_TAG.test(html)) html = decodeEntities(html);
   return decodeEntities(
     html
       .replace(/<li[^>]*>/gi, "\n- ")
       .replace(/<(br|\/p|\/div|\/h[1-6]|\/ul|\/ol|\/tr|\/section|\/article)[^>]*>/gi, "\n")
+      .replace(/<(p|div|h[1-6]|ul|ol|tr|section|article)\b[^>]*>/gi, "\n")
       .replace(/<[^>]+>/g, " "),
   )
     .replace(/[ \t\u00a0]+/g, " ")
     .replace(/ *\n */g, "\n")
+    .replace(/\n\s*[•·▪]\s*/g, "\n- ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }

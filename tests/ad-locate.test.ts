@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { excerpt, layoutSpans, locateInAd } from "../src/lib/ad-locate";
+import { cleanAdText } from "../src/lib/extract-ad";
 
 const AD = `Product Owner (80–100%)
 
@@ -39,5 +40,26 @@ describe("locateInAd", () => {
     const x = excerpt(AD, b, 20);
     expect(x.hit).toBe("Mehrjährige Erfahrung als Product Owner");
     expect(x.before.length).toBeGreaterThan(0);
+  });
+});
+
+describe("ads that still hold HTML", () => {
+  const RAW = `AI Solutions Engineer\n\nZurich, Switzerland\n\n&lt;p&gt;Job Title: Systems Engineer&lt;/p&gt;&lt;p&gt;&lt;b&gt;Meet the Team&lt;/b&gt;&lt;br /&gt;As an AI specialist.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Minimum Qualifications&lt;/b&gt;&lt;/p&gt;&lt;p&gt;• Bachelor’s degree in Computer Science, or equivalent practical experience.&lt;/p&gt;&lt;p&gt;• Minimum of 5 years of experience in systems engineering.&lt;/p&gt;`;
+  const RAW_TAGS = RAW.replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+
+  it("removes encoded and plain tags and keeps bullets on their own lines", () => {
+    for (const raw of [RAW, RAW_TAGS]) {
+      const t = cleanAdText(raw);
+      expect(t).not.toMatch(/<|&lt;/);
+      expect(t).toContain("Meet the Team\nAs an AI specialist.");
+      expect(t).toContain("\n- Bachelor’s degree in Computer Science, or equivalent practical experience.\n- Minimum of 5 years");
+    }
+  });
+
+  it("leaves plain text alone and then finds the exact quote", () => {
+    expect(cleanAdText(AD)).toBe(AD);
+    const t = cleanAdText(RAW);
+    const s = locateInAd(t, "Minimum of 5 years of experience in systems engineering", "5+ years systems engineering");
+    expect(s?.how).toBe("exact");
   });
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadCv } from "@/lib/cvs";
+import { cleanAdText } from "@/lib/extract-ad";
 import { getLlm } from "@/lib/llm";
 import { runCheck } from "@/lib/pipeline";
 import { saveRun } from "@/lib/runs";
@@ -20,7 +21,8 @@ export async function POST(req: Request) {
     const { db } = await userClient(req);
     const parsed = Body.safeParse(await req.json());
     if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? "Bad request.");
-    const { ad, url, jobId, cvId } = parsed.data;
+    const { url, jobId, cvId } = parsed.data;
+    const ad = cleanAdText(parsed.data.ad);
 
     const cv = await loadCv(db, cvId).catch((e: Error) => {
       throw new HttpError(400, e.message);

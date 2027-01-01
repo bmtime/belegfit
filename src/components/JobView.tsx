@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { cleanAdText } from "@/lib/extract-ad";
 import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
@@ -72,7 +73,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const canNote = "feedback" in job;
   const feedback: JobFeedback = job.feedback ?? { rows: {} };
   const reRows = new Map((feedback.reassessed?.rows ?? []).map((x) => [x.req_id, x]));
-  const spans = new Map<string, AdSpan | null>(reqs.map((q) => [q.id, locateInAd(job.ad, q.source, q.text)]));
+  // Ads saved before the HTML fix may still hold tags, so clean them for display.
+  const adText = cleanAdText(job.ad);
+  const spans = new Map<string, AdSpan | null>(reqs.map((q) => [q.id, locateInAd(adText, q.source, q.text)]));
   const peekReq = peek ? reqs.find((q) => q.id === peek.id) : undefined;
   const peekSpan = peek ? spans.get(peek.id) ?? null : null;
 
@@ -265,7 +268,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               </div>
               {peekSpan ? (
                 (() => {
-                  const x = excerpt(job.ad, peekSpan);
+                  const x = excerpt(adText, peekSpan);
                   return (
                     <div className="ad-peek-b">
                       {x.before}
@@ -303,7 +306,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             <p className="muted small" style={{ margin: "8px 0" }}>
               Highlighted: where each requirement comes from. Dotted underline means the closest passage, because the ad words it differently.
             </p>
-            <AdText ad={job.ad} items={reqs.map((q) => ({ id: q.id, label: q.text, span: spans.get(q.id) ?? null }))} active={activeMark} />
+            <AdText ad={adText} items={reqs.map((q) => ({ id: q.id, label: q.text, span: spans.get(q.id) ?? null }))} active={activeMark} />
           </details>
         </div>
       </div>
