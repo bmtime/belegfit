@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cleanAdText } from "@/lib/extract-ad";
-import { quickFit, type CvLite } from "@/lib/cv-fit";
+import { pickBaseCv, quickFit, type CvLite } from "@/lib/cv-fit";
 import { supabase } from "@/lib/supabase-client";
 import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
@@ -1045,6 +1045,9 @@ function LintPanel({ lint }: { lint?: Lint[] }) {
 function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite[] | null; quickTop: number; disabled: boolean; onUse: (cvId: string) => void }) {
   const running = useRunning(job.id, "tailor");
   const [base, setBase] = useState<string>("");
+  const [changing, setChanging] = useState(false);
+  const pick = cvs ? pickBaseCv(job.check_result?.extract.requirements ?? [], cvs, job.cv_compare) : null;
+  const startName = cvs?.find((c) => c.id === base)?.name ?? pick?.cv.name;
   const [res, setRes] = useState<{ cv: { id: string; name: string }; result: TailorResult } | null>(null);
   const [error, setError] = useState("");
   const covers = job.cv_compare?.master_covers ?? [];
@@ -1077,31 +1080,43 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
         </div>
       ) : (
         <div className="small muted">
-          Builds a new CV for this job from your Career Master and the best lines of all your CVs, in the layout of the CV you pick. Useful when
+          Builds a new CV for this job from your Career Master and the best lines of all your CVs, starting from the CV that fits best. Useful when
           the job&apos;s title or focus differs from your role CVs.
         </div>
       )}
-      <div className="muted small">
-        &ldquo;Start from&rdquo; sets the structure: section order, headings, competency groups, how much older career it shows. Content comes from all
-        your CVs and your Master either way. Pick the CV closest to this kind of role.
-      </div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <label className="small" style={{ flexDirection: "row", alignItems: "center", gap: 6, fontWeight: 400 }}>
-          Start from
-          <select value={base} onChange={(e) => setBase(e.target.value)} style={{ width: "auto" }}>
-            <option value="">{job.cv_name && (cvs ?? []).some((c) => c.id === job.cv_id) ? `${job.cv_name} (used for this report)` : "the closest CV"}</option>
-            {(cvs ?? []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {/linkedin/i.test(c.name) ? " (not recommended: lists every earlier role)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
         <button className={weak ? "btn primary" : "btn"} disabled={disabled || !!running} onClick={make}>
           {running ? "Writing… about a minute" : "Create a tailored CV"}
         </button>
+        {startName && (
+          <span className="small muted">
+            Starts from <b>{startName}</b>
+            {!base && pick ? ` (${pick.why})` : ""}, using content from all your CVs and your Master.{" "}
+            {!changing && (
+              <button className="linkish small" onClick={() => setChanging(true)}>
+                Change
+              </button>
+            )}
+          </span>
+        )}
       </div>
+      {changing && (
+        <label className="small" style={{ flexDirection: "row", alignItems: "center", gap: 6, fontWeight: 400 }}>
+          Start from
+          <select value={base} onChange={(e) => setBase(e.target.value)} style={{ width: "auto" }}>
+            <option value="">{pick ? `${pick.cv.name} (recommended)` : "the closest CV"}</option>
+            {(cvs ?? [])
+              .filter((c) => c.id !== pick?.cv.id)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {/linkedin/i.test(c.name) ? " (not recommended: lists every earlier role)" : ""}
+                </option>
+              ))}
+          </select>
+          <span className="muted">Sets the structure: section order, headings, competency groups.</span>
+        </label>
+      )}
       {error && <div className="error">{error}</div>}
       {res && (
         <div className="card" style={{ margin: 0 }}>

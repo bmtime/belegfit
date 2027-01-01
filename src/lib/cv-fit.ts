@@ -52,3 +52,26 @@ export function suggestCv(reqs: Requirement[], cvs: CvLite[], usedId: string | n
   if (used && (used.cv.id === best.cv.id || best.score - used.score < 0.08)) return null;
   return { cv: best.cv, covered: best.covered, total: best.total, usedCovered: used ? used.covered : null };
 }
+
+const NOT_A_BASE = /linkedin|tailored/i;
+
+/**
+ * The CV a tailored CV should start from: the best in "Compare my CVs" if you ran it,
+ * else the closest by the quick estimate. LinkedIn and earlier tailored CVs only if nothing else.
+ */
+export function pickBaseCv(
+  reqs: Requirement[],
+  cvs: CvLite[],
+  compare?: { results: { cv_id: string; verdict: "apply" | "stretch" | "skip"; counts: { matched: number; partial: number } }[] } | null,
+): { cv: CvLite; why: string } | null {
+  const pool = cvs.filter((c) => !NOT_A_BASE.test(c.name));
+  const candidates = pool.length ? pool : cvs;
+  if (!candidates.length) return null;
+  const rank = { apply: 0, stretch: 1, skip: 2 } as const;
+  const compared = (compare?.results ?? [])
+    .filter((r) => candidates.some((c) => c.id === r.cv_id))
+    .sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.counts.matched - a.counts.matched || b.counts.partial - a.counts.partial)[0];
+  if (compared) return { cv: candidates.find((c) => c.id === compared.cv_id)!, why: "best in Compare my CVs" };
+  const best = [...candidates].sort((a, b) => quickFit(reqs, b.text).score - quickFit(reqs, a.text).score)[0];
+  return { cv: best, why: "closest to this job's requirements" };
+}

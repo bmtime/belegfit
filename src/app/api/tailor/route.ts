@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { loadAllCvs } from "@/lib/cvs";
-import { quickFit } from "@/lib/cv-fit";
+import { pickBaseCv } from "@/lib/cv-fit";
 import { llmFor } from "@/lib/llm";
 import { usableLines } from "@/lib/master";
 import { loadMaster } from "@/lib/master-db";
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     if (!parsed.success) throw new HttpError(400, "Bad request.");
     const { jobId, baseCvId } = parsed.data;
 
-    const { data: job, error } = await db.from("jobs").select("title, company, cv_id, check_result").eq("id", jobId).single();
+    const { data: job, error } = await db.from("jobs").select("title, company, cv_id, check_result, cv_compare").eq("id", jobId).single();
     if (error || !job?.check_result) throw new HttpError(404, "Job not found, or not checked yet.");
     const check = job.check_result as CheckResult;
     const cvs = await loadAllCvs(db);
@@ -30,11 +30,10 @@ export async function POST(req: Request) {
     const m = await loadMaster(db).catch(() => null);
     if (!m) throw new HttpError(400, "Add your Career Master first: a tailored CV is built from it.");
 
-    // Layout from the CV you chose, else the one the job was checked with, else the closest by keywords.
-    const base =
-      cvs.find((c) => c.id === baseCvId) ??
-      cvs.find((c) => c.id === job.cv_id) ??
-      [...cvs].sort((a, b) => quickFit(check.extract.requirements, b.text).score - quickFit(check.extract.requirements, a.text).score)[0];
+    // Start from the CV you chose, else the best pick for this job.
+    const lite = cvs.map((c) => ({ id: c.id!, name: c.name, text: c.text }));
+    const picked = pickBaseCv(check.extract.requirements, lite, job.cv_compare);
+    const base = cvs.find((c) => c.id === baseCvId) ?? cvs.find((c) => c.id === picked?.cv.id) ?? cvs[0];
     const others = cvs.filter((c) => c.id !== base.id);
 
     const llm = llmFor(req);

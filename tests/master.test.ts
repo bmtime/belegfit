@@ -227,3 +227,20 @@ describe("tailored CV", async () => {
     expect(t.issues.filter((x) => /missing or was changed/.test(x.problem))).toEqual([]);
   });
 });
+
+describe("starting CV for a tailored CV", async () => {
+  const { pickBaseCv } = await import("../src/lib/cv-fit");
+  const reqs = [{ id: "r1", text: "Multi-objective optimization", type: "must" as const, category: "skill" as const }];
+  const cvs = [
+    { id: "li", name: "LinkedIn", text: "Multi-objective optimization everywhere" },
+    { id: "a", name: "AI Engineer", text: "Built multi-objective optimization models" },
+    { id: "b", name: "Technical Product Owner", text: "Backlog management" },
+    { id: "t", name: "Solution Owner (tailored)", text: "Multi-objective optimization" },
+  ];
+  it("prefers Compare my CVs, then the closest role CV, and skips LinkedIn and tailored CVs", () => {
+    expect(pickBaseCv(reqs, cvs)?.cv.id).toBe("a");
+    const compare = { results: [{ cv_id: "b", verdict: "apply" as const, counts: { matched: 3, partial: 0 } }, { cv_id: "a", verdict: "stretch" as const, counts: { matched: 5, partial: 0 } }] };
+    expect(pickBaseCv(reqs, cvs, compare)).toMatchObject({ cv: { id: "b" }, why: "best in Compare my CVs" });
+    expect(pickBaseCv(reqs, [cvs[0]])?.cv.id).toBe("li");
+  });
+});
