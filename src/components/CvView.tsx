@@ -210,7 +210,9 @@ function CvEditor({
       setText(json.text);
       if (!name.trim()) setName(f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 60));
       setNote(
-        json.format === "pdf"
+        json.layout === "linkedin"
+          ? "Recognised LinkedIn's PDF: jobs, companies, dates and descriptions were read by layout, so no tidying is needed. Note that LinkedIn's PDF itself only lists your top 3 skills and no education dates; its data export (see below) has everything. Check it, then save."
+          : json.format === "pdf"
           ? `Read ${json.pages ?? ""} page${json.pages === 1 ? "" : "s"} from the PDF. PDFs often come out jumbled: check it, or click Tidy with AI. Then save.`
           : "Read from the file. Check it, then save.",
       );

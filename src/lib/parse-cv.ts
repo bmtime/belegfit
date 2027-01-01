@@ -1,8 +1,9 @@
 import { normalize } from "./grounding";
+import type { PdfItem } from "./linkedin-pdf";
 
 export const MAX_CV_BYTES = 4_000_000; // Vercel accepts request bodies up to about 4.5 MB
 
-export type ParsedCv = { text: string; format: "pdf" | "docx" | "text"; pages?: number };
+export type ParsedCv = { text: string; format: "pdf" | "docx" | "text"; pages?: number; layout?: "linkedin" };
 
 /**
  * Reads the text out of a CV file. No AI: the text comes out exactly as it is
@@ -15,6 +16,9 @@ export async function parseCvFile(bytes: Uint8Array, name: string, mime = ""): P
   if (ext === "pdf" || mime === "application/pdf" || startsWith(bytes, "%PDF")) {
     const { extractText, getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(bytes);
+    // LinkedIn's "Save to PDF" is read by layout, so the sidebar and wrapped lines come out right.
+    const li = await readLinkedInPdf(pdf).catch(() => null);
+    if (li) return { text: li, format: "pdf", pages: pdf.numPages, layout: "linkedin" };
     const { totalPages, text } = await extractText(pdf, { mergePages: false });
     const joined = (text as string[]).map(tidyWhitespace).join("\n\n").trim();
     if (joined.length < 50) {
@@ -36,6 +40,22 @@ export async function parseCvFile(bytes: Uint8Array, name: string, mime = ""): P
     return { text: tidyWhitespace(new TextDecoder().decode(bytes)), format: "text" };
   }
   throw new Error("Upload a PDF, a Word file (.docx) or a text file.");
+}
+
+type PdfDoc = { numPages: number; getPage(n: number): Promise<{ getTextContent(): Promise<{ items: unknown[] }> }> };
+
+async function readLinkedInPdf(pdf: PdfDoc): Promise<string | null> {
+  const { linkedInPdfToText } = await import("./linkedin-pdf");
+  const pages: PdfItem[][] = [];
+  for (let p = 1; p <= Math.min(pdf.numPages, 20); p++) {
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    pages.push(
+      (tc.items as { str?: string; transform?: number[] }[])
+        .filter((it) => typeof it.str === "string" && Array.isArray(it.transform))
+        .map((it) => ({ str: it.str!, x: it.transform![4], y: it.transform![5], size: Math.hypot(it.transform![0], it.transform![1]) })),
+    );
+  }
+  return linkedInPdfToText(pages);
 }
 
 function startsWith(bytes: Uint8Array, s: string) {
