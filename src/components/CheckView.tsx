@@ -4,7 +4,7 @@ import { findUrl } from "@/lib/extract-ad";
 import { supabase } from "@/lib/supabase-client";
 import type { Job } from "@/lib/types";
 import { callApi, callJson } from "./api";
-import { track } from "./tasks";
+import { enqueue, queueAvailable, track } from "./tasks";
 
 export type Incoming = { text?: string; url?: string; from: "share" | "bookmark" };
 
@@ -12,6 +12,7 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
   const [ad, setAd] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState<"" | "check" | "fetch">("");
+  const [queued, setQueued] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [cvs, setCvs] = useState<{ id: string; name: string; is_default: boolean }[]>([]);
@@ -89,15 +90,21 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
     setError("");
     try {
       const firstLine = ad.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 60);
-      const { job } = await track("Fit check", callApi("/api/check", { ad, url: link || undefined, cvId: cvId || undefined }), {
-        detail: firstLine,
-        kind: "rerun",
-        jobOf: (r) => r.job.id,
-      });
-      setAd("");
-      setUrl("");
-      setNote("");
-      onDone(job);
+      const body = { ad, url: link || undefined, cvId: cvId || undefined };
+      if (queueAvailable()) {
+        // The check runs on the server: the form is free for the next ad straight away.
+        await enqueue([{ kind: "check", label: "Fit check", detail: firstLine, payload: body }]);
+        setAd("");
+        setUrl("");
+        setNote("");
+        setQueued((q) => [firstLine || "Job ad", ...q].slice(0, 5));
+      } else {
+        const { job } = await track("Fit check", callApi("/api/check", body), { detail: firstLine, kind: "check", jobOf: (r) => r.job.id });
+        setAd("");
+        setUrl("");
+        setNote("");
+        onDone(job);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -152,9 +159,18 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
         )}
         <div className="btns" style={{ alignItems: "center" }}>
           <button className="btn primary" onClick={check} disabled={!!busy || ad.trim().length < 20}>
-            {busy === "check" ? "Checking… about 10 to 30 seconds" : "Check fit"}
+            {busy === "check" ? "Adding…" : "Check fit"}
           </button>
         </div>
+        {queued.length > 0 && (
+          <div className="panel-info small" style={{ alignItems: "flex-start", flexDirection: "column", gap: 4 }}>
+            <b>Added to your queue: {queued[0]}</b>
+            <span>
+              It runs on the server, about half a minute. Paste the next ad, change page or close the tab: <b>Tasks</b> at the top shows when it&apos;s ready, with
+              a link to the job.
+            </span>
+          </div>
+        )}
         {error && <div className="error">{error}</div>}
       </div>
 

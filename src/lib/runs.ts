@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TraceStep, VerdictValue } from "./schemas";
 
 export const MIGRATION_HINT =
-  "This needs a small database update. In Supabase, open SQL Editor and run the files in supabase/migrations/ from the repo that you haven't run yet (002 to 006).";
+  "This needs a small database update. In Supabase, open SQL Editor and run the files in supabase/migrations/ from the repo that you haven't run yet (002 to 007).";
 
 /** True when Supabase says a table or column doesn't exist yet. */
 export function isMissingSchema(message: string | undefined): boolean {

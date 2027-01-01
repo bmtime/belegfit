@@ -12,6 +12,7 @@ import { JobsView } from "@/components/JobsView";
 import { HowView } from "@/components/HowView";
 import { ModelPicker } from "@/components/ModelPicker";
 import { Shell, type NavItem } from "@/components/Shell";
+import { onTaskDone, startTaskPolling } from "@/components/tasks";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
@@ -146,8 +147,13 @@ export default function Home() {
   }, [refreshRuns]);
 
   useEffect(() => {
-    if (session) refresh();
+    if (session) {
+      refresh();
+      // Queued work runs on the server; read its progress, and reload the jobs when something finishes.
+      startTaskPolling();
+    }
   }, [session, refresh]);
+  useEffect(() => onTaskDone(() => refresh()), [refresh]);
 
   const open = (id: string) => go("job", id);
   const upsertJob = (j: Job) => {

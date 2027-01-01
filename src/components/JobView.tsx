@@ -13,7 +13,7 @@ import { MIGRATION_HINT } from "@/lib/runs";
 import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback, TailorResult } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
 import { addDays, callApi, callJson, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
-import { track, useRunning } from "./tasks";
+import { enqueue, queueAvailable, retryTask, track, useLastDone, useRunning, useTasks } from "./tasks";
 
 const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
 
@@ -30,7 +30,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
       .maybeSingle()
       .then(({ data }) => setHasMaster(!!data));
   }, []);
-  const busy = (localBusy || running?.kind || "") as typeof localBusy;
+  const runningKind = running?.kind === "check" ? "rerun" : running?.kind;
+  const busy = (localBusy || runningKind || "") as typeof localBusy;
+  const lastTask = useTasks().find((t) => t.server && t.jobId === job.id && t.kind !== "compare-models");
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<{ id: string; top: number; left: number; width: number; above: boolean } | null>(null);
   const [adOpen, setAdOpen] = useState(false);
@@ -71,18 +73,27 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
     if (adRef.current) adRef.current.open = true;
   }
 
-  async function run(kind: "rerun" | "draft" | "interview" | "compare" | "reassess", fn: () => Promise<{ job: Job }>) {
+  const TASK = { rerun: "check", draft: "draft", interview: "interview", compare: "check", reassess: "reassess" } as const;
+  const PATH = { rerun: "/api/check", draft: "/api/draft", interview: "/api/interview", compare: "/api/check", reassess: "/api/reassess" } as const;
+  const LABEL = { rerun: "Fit check", draft: "Application drafts", interview: "Interview prep", compare: "Fit check", reassess: "Re-check with your notes" } as const;
+
+  /** Adds the work to your queue on the server, so you can leave the page; falls back to running it directly before migration 007. */
+  async function run(kind: "rerun" | "draft" | "interview" | "compare" | "reassess", body: Record<string, unknown>) {
     setBusy(kind);
     setError("");
-    const labels = { rerun: "Fit check", draft: "Application drafts", interview: "Interview prep", compare: "Comparing your CVs", reassess: "Re-check with your notes" };
     try {
-      onChange((await track(labels[kind], fn(), { detail: job.title ?? undefined, jobId: job.id, kind })).job);
+      if (queueAvailable()) {
+        await enqueue([{ kind: TASK[kind], label: LABEL[kind], detail: job.title ?? undefined, payload: body, jobId: job.id }]);
+      } else {
+        onChange((await track(LABEL[kind], callApi(PATH[kind], body), { detail: job.title ?? undefined, jobId: job.id, kind: TASK[kind] })).job);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy("");
     }
   }
+
 
   if (!r) return <div className="error">This job has no fit report yet.</div>;
   // The table shows what you need to bring; the job's duties are listed separately, folded.
@@ -109,7 +120,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
       const saved = await updateJob(job.id, { feedback: next });
       onChange(saved);
       // "Let AI re-check" runs the re-check straight away, with all notes on this job.
-      if (note?.mode === "ai") run("reassess", () => callApi("/api/reassess", { jobId: job.id }));
+      if (note?.mode === "ai") run("reassess", { jobId: job.id });
       else if (Object.keys(rows).length === 0) onChange(await updateJob(job.id, { feedback: { ...feedback, rows: {}, reassessed: null } }));
     } catch (e) {
       setError((e as Error).message);
@@ -129,7 +140,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
           <AdLink job={job} onChange={onChange} />
         </div>
         <div className="btns">
-          <button className="btn" disabled={!!busy} onClick={() => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id }))}>
+          <button className="btn" disabled={!!busy} onClick={() => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id })}>
             {busy === "rerun" ? "Re-running…" : "Re-run check"}
           </button>
           <button
@@ -146,8 +157,21 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         </div>
       </div>
       {error && <div className="error">{error}</div>}
+      {lastTask?.status === "error" && (
+        <div className="error">
+          {lastTask.label} failed: {lastTask.error}{" "}
+          <button className="linkish" onClick={() => retryTask(lastTask.id)}>
+            Retry
+          </button>
+        </div>
+      )}
+      {lastTask && (lastTask.status === "queued" || lastTask.status === "running") && (
+        <div className="panel-info small">
+          <span className="spinner" /> {lastTask.label} {lastTask.status === "queued" ? "is waiting its turn" : "is running"} on the server. You can leave this page; it updates by itself when done.
+        </div>
+      )}
 
-      <DecisionCard job={job} disabled={!!busy} onUse={(cvId) => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId }))} />
+      <DecisionCard job={job} disabled={!!busy} onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })} />
 
       <div className="row">
         <div className="side">
@@ -222,7 +246,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               This report was made without your Career Master, so it only knows what this CV says. <b>Re-run check</b> to include the Master: it will show where the Master covers what the CV doesn&apos;t. An AI re-check with your notes also looks in the Master now.
             </div>
           )}
-          <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", () => callApi("/api/reassess", { jobId: job.id }))} />
+          <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", { jobId: job.id })} />
           {!canNote && <div className="muted small">To add notes on requirements, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}</div>}
           <div className="scroll">
             <table className="t stack">
@@ -358,11 +382,11 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             </div>
           )}
 
-          <Coverage job={job} disabled={!!busy} onUse={(cvId) => run("rerun", () => callApi("/api/check", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId }))} />
+          <Coverage job={job} disabled={!!busy} onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })} />
 
-          <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", () => callApi("/api/draft", { jobId: job.id, language }))} />
+          <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", { jobId: job.id, language })} />
 
-          <InterviewPrep job={job} busy={busy === "interview"} disabled={!!busy} onRun={() => run("interview", () => callApi("/api/interview", { jobId: job.id }))} />
+          <InterviewPrep job={job} busy={busy === "interview"} disabled={!!busy} onRun={() => run("interview", { jobId: job.id })} />
 
           <History runs={runs} />
 
@@ -976,7 +1000,10 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
   const [changing, setChanging] = useState(false);
   const pick = cvs ? pickBaseCv(job.check_result?.extract.requirements ?? [], cvs, job.cv_compare, job.check_result?.coverage) : null;
   const startName = cvs?.find((c) => c.id === base)?.name ?? pick?.cv.name;
-  const [res, setRes] = useState<{ cv: { id: string; name: string }; result: TailorResult } | null>(null);
+  const [direct, setDirect] = useState<{ cv: { id: string; name: string }; result: TailorResult } | null>(null);
+  // The result of the newest tailored CV for this job, from the queue (it survives a reload).
+  const last = useLastDone(job.id, "tailor");
+  const res = direct ?? ((last?.result as { cv: { id: string; name: string }; result: TailorResult } | undefined) ?? null);
   const [error, setError] = useState("");
   const covers = job.cv_compare?.master_covers ?? [];
   const bestVerdict = job.cv_compare?.results.map((x) => x.verdict).sort((a, b) => ({ apply: 0, stretch: 1, skip: 2 })[a] - ({ apply: 0, stretch: 1, skip: 2 })[b])[0];
@@ -985,18 +1012,23 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
 
   async function make() {
     setError("");
-    setRes(null);
+    setDirect(null);
     try {
+      if (queueAvailable()) {
+        await enqueue([{ kind: "tailor", label: "Tailored CV", detail: job.title ?? undefined, payload: { jobId: job.id, baseCvId: base || undefined }, jobId: job.id }]);
+        return;
+      }
       const r = await track(
         "Tailored CV",
         callJson<{ cv: { id: string; name: string }; result: TailorResult }>("/api/tailor", { jobId: job.id, baseCvId: base || undefined }),
         { detail: job.title ?? undefined, jobId: job.id, kind: "tailor" },
       );
-      setRes(r);
+      setDirect(r);
     } catch (e) {
       setError((e as Error).message);
     }
   }
+
 
   return (
     <div className={weak ? "tailor weak" : "tailor"}>
@@ -1015,7 +1047,7 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
       )}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <button className={weak ? "btn primary" : "btn"} disabled={disabled || !!running} onClick={make}>
-          {running ? "Writing… about a minute" : "Create a tailored CV"}
+          {running ? (running.status === "queued" ? "Waiting in the queue…" : "Writing… about a minute") : "Create a tailored CV"}
         </button>
         {startName && (
           <span className="small muted">

@@ -135,6 +135,10 @@ Belegfit installs like an app. Open your Vercel address, then:
 
 iPhones don't let web apps appear in the share menu. That is the one thing a native app would add.
 
+## Background tasks
+
+Long work goes into a queue (`tasks` table, `supabase/migrations/007_tasks.sql`) instead of keeping the page waiting: fit checks, re-checks, drafts, interview prep, tailored CVs and model comparisons. `POST /api/tasks` adds tasks and answers at once; the server then works through your queue after the response (Next's `after`), one task at a time so the model's rate limit isn't hit, and hands over to a fresh request after about 150 seconds so a long queue keeps going. Each task runs through the same endpoint code as a direct call. The **Tasks** button reads the queue, so progress survives reloading, closing the tab and switching device; a failed task shows its error and **Retry**, a waiting one **Cancel**. A task that was running when its server stopped (a deploy, a crash) is retried once. The logic is in `src/lib/queue.ts`; without migration 007 the app falls back to running work directly.
+
 ## Evals
 
 **Compare models** (top of the Evals tab) runs the same jobs through two or more of your configured models, with the same CVs and Career Master and the same fit-check version. It shows each model's verdict and next step per job (disagreements highlighted), and per model: agreement with your own verdicts, median time, tokens in and out, cost per job and quotes dropped by the grounding check. Runs are kept in the run history; the jobs' own reports aren't changed. For cost, set `MODEL_PRICES` in Vercel to prices per million tokens, input/output, by deployment name, e.g. `MODEL_PRICES=gpt-6-luna=1.25/10,gpt-5.6-terra=0.3/2.5`.

@@ -12,3 +12,15 @@ describe("task tracker", async () => {
     clearFinished();
   });
 });
+
+describe("server tasks in the list", async () => {
+  const { fromRow } = await import("../src/components/tasks");
+  it("map queue rows to what Tasks shows", () => {
+    const t = fromRow({
+      id: "a", kind: "tailor", label: "Tailored CV", detail: "PO", payload: { jobId: "j1" }, model: null, status: "failed", job_id: null,
+      result: null, error: "Azure rate limit", attempts: 1, created_at: "2027-01-02T00:00:00Z", started_at: "2027-01-02T00:00:05Z", finished_at: "2027-01-02T00:00:35Z",
+    });
+    expect(t).toMatchObject({ status: "error", jobId: "j1", server: true, error: "Azure rate limit" });
+    expect(t.ended! - t.started).toBe(30_000);
+  });
+});

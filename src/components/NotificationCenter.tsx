@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { clearFinished, dismiss, markSeen, useTasks, type Task } from "./tasks";
+import { cancelTasks, clearFinished, dismiss, markSeen, retryTask, useTasks, type Task } from "./tasks";
 
 const secs = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 
@@ -13,8 +13,10 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
   const prev = useRef<Map<string, Task["status"]>>(new Map());
   const box = useRef<HTMLDivElement>(null);
 
-  const running = tasks.filter((t) => t.status === "running");
-  const unseen = tasks.filter((t) => t.status !== "running" && !t.seen).length;
+  const isActive = (t: Task) => t.status === "running" || t.status === "queued";
+  const running = tasks.filter(isActive);
+  const unseen = tasks.filter((t) => (t.status === "done" || t.status === "error") && !t.seen).length;
+  const localRunning = tasks.filter((t) => !t.server && t.status === "running").length;
 
   // Update the running timers once a second.
   useEffect(() => {
@@ -25,7 +27,7 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
 
   // A pop-up for each task that just finished.
   useEffect(() => {
-    const ended = tasks.filter((t) => t.status !== "running" && prev.current.get(t.id) === "running");
+    const ended = tasks.filter((t) => (t.status === "done" || t.status === "error") && (prev.current.get(t.id) === "running" || prev.current.get(t.id) === "queued"));
     prev.current = new Map(tasks.map((t) => [t.id, t.status]));
     if (!ended.length) return;
     setToasts((ts) => [...ended, ...ts].slice(0, 3));
@@ -47,13 +49,13 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
-  // Warn before closing the tab while something is still running.
+  // Queued work runs on the server, so only short work in this tab needs a warning before closing.
   useEffect(() => {
-    if (!running.length) return;
+    if (!localRunning) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [running.length]);
+  }, [localRunning]);
 
   const openJob = (t: Task) => {
     if (t.jobId) onOpenJob(t.jobId);
@@ -78,17 +80,17 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
         <div className="nc-panel" role="dialog" aria-label="Tasks">
           <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
             <b>Tasks</b>
-            {tasks.some((t) => t.status !== "running") && (
+            {tasks.some((t) => !isActive(t)) && (
               <button className="linkish small" onClick={clearFinished}>
                 Clear finished
               </button>
             )}
           </div>
-          {!tasks.length && <div className="muted small">Nothing yet. Checks, drafts and comparisons show up here while they run, even if you change page.</div>}
+          {!tasks.length && <div className="muted small">Nothing yet. Checks, drafts and comparisons show up here. They run on the server: you can change page, reload or close the tab.</div>}
           {tasks.map((t) => (
             <div key={t.id} className={`nc-item nc-${t.status}`}>
               <div className="nc-icon" aria-hidden>
-                {t.status === "running" ? <span className="spinner" /> : t.status === "done" ? "✓" : "!"}
+                {t.status === "running" ? <span className="spinner" /> : t.status === "queued" ? "…" : t.status === "done" ? "✓" : t.status === "cancelled" ? "–" : "!"}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div>
@@ -98,24 +100,40 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
                 <div className="small muted">
                   {t.status === "running"
                     ? `Running for ${secs(Date.now() - t.started)}. You can keep working.`
-                    : t.status === "done"
-                      ? `Done in ${secs((t.ended ?? Date.now()) - t.started)}`
-                      : `Failed after ${secs((t.ended ?? Date.now()) - t.started)}: ${t.error}`}
+                    : t.status === "queued"
+                      ? `Waiting its turn (${secs(Date.now() - t.created)}).`
+                      : t.status === "done"
+                        ? `Done in ${secs((t.ended ?? Date.now()) - t.started)}`
+                        : t.status === "cancelled"
+                          ? "Cancelled"
+                          : `Failed after ${secs((t.ended ?? Date.now()) - t.started)}: ${t.error}`}
                 </div>
-                {t.status !== "running" && t.jobId && (
-                  <button className="linkish small" onClick={() => openJob(t)}>
-                    Open the job
-                  </button>
-                )}
+                <div className="row" style={{ gap: 12 }}>
+                  {t.status === "done" && t.jobId && (
+                    <button className="linkish small" onClick={() => openJob(t)}>
+                      Open the job
+                    </button>
+                  )}
+                  {t.server && (t.status === "error" || t.status === "cancelled") && (
+                    <button className="linkish small" onClick={() => retryTask(t.id)}>
+                      Retry
+                    </button>
+                  )}
+                  {t.server && t.status === "queued" && (
+                    <button className="linkish small" onClick={() => cancelTasks([t.id])}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
-              {t.status !== "running" && (
+              {!isActive(t) && (
                 <button className="linkish small" aria-label="Remove" onClick={() => dismiss(t.id)}>
                   ×
                 </button>
               )}
             </div>
           ))}
-          <div className="muted small">The list is kept in this tab. If you reload, running work still finishes and is saved on the server.</div>
+          <div className="muted small">Checks, drafts and comparisons run on the server, one at a time, and are kept here for 3 days, on every device you sign in on.</div>
         </div>
       )}
 
@@ -125,7 +143,7 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
             <b>{t.status === "done" ? "Done" : "Failed"}:</b> {t.label}
             {t.detail ? ` · ${t.detail}` : ""}
             {t.status === "error" && <div className="small">{t.error}</div>}
-            {t.jobId && (
+            {t.jobId && t.status === "done" && (
               <button className="linkish small" onClick={() => openJob(t)}>
                 Open
               </button>

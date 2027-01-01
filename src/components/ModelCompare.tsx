@@ -4,7 +4,7 @@ import { agreement, latestRuns, summarizeModel } from "@/lib/compare";
 import { PROMPT_VERSION } from "@/lib/prompts";
 import type { Job, Run } from "@/lib/types";
 import { callJson, loadModels, type ModelChoice } from "./api";
-import { track } from "./tasks";
+import { cancelTasks, enqueue, queueAvailable, track, useTasks } from "./tasks";
 
 const NEXT: Record<string, string> = { send: "Send", adjust: "Adjust", tailor: "Tailor", no_tailor: "Don't tailor" };
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${Math.round(n)}`);
@@ -31,8 +31,18 @@ export function ModelCompare({ jobs, runs, onRefresh, onOpen }: { jobs: Job[]; r
   const agree = agreement(picked.map((m) => byModel.get(m)!));
   const label = (id: string) => models.find((m) => m.id === id)?.label ?? id;
 
+  const all = useTasks();
+  const mine_ = all.filter((t) => t.kind === "compare-models" && (t.status === "queued" || t.status === "running"));
+
   async function runMissing() {
     const todo = [...missing];
+    if (queueAvailable()) {
+      // Into the server queue: it runs them one at a time, and you can leave the page.
+      await enqueue(
+        todo.map((t) => ({ kind: "compare-models" as const, label: "Model comparison", detail: `${t.job.title || "Untitled role"} · ${label(t.model)}`, payload: { jobId: t.job.id, model: t.model }, jobId: t.job.id })),
+      );
+      return;
+    }
     stop.current = false;
     setStopping(false);
     const state = { done: 0, total: todo.length, failed: [] as string[] };
@@ -55,7 +65,8 @@ export function ModelCompare({ jobs, runs, onRefresh, onOpen }: { jobs: Job[]; r
     }
     setBusy({ ...state, done: state.total });
   }
-  const running = !!busy && busy.done < busy.total && !stop.current;
+  const queued = mine_.length;
+  const running = queued > 0 || (!!busy && busy.done < busy.total && !stop.current);
 
   if (models.length < 2)
     return (
@@ -172,15 +183,14 @@ export function ModelCompare({ jobs, runs, onRefresh, onOpen }: { jobs: Job[]; r
             )}
             {running && (
               <>
-                <span className="muted small">
-                  {busy!.done} of {busy!.total} done
-                </span>
+                <span className="muted small">{queued ? `${queued} waiting or running on the server` : `${busy!.done} of ${busy!.total} done`}</span>
                 <button
                   className="btn"
                   disabled={stopping}
                   onClick={() => {
                     stop.current = true;
                     setStopping(true);
+                    cancelTasks(mine_.filter((t) => t.status === "queued").map((t) => t.id)).finally(() => setStopping(false));
                   }}
                 >
                   {stopping ? "Stopping after this one…" : "Stop after this one"}
@@ -201,7 +211,7 @@ export function ModelCompare({ jobs, runs, onRefresh, onOpen }: { jobs: Job[]; r
             </div>
           )}
           <p className="muted small" style={{ margin: 0 }}>
-            Each missing check is a full fit check (3 AI calls, about half a minute), one at a time; you can leave this page. Agreement with you counts only jobs where you saved your own verdict.
+            Each missing check is a full fit check (3 AI calls, about half a minute). They run on the server one at a time: you can leave this page or close the tab. Agreement with you counts only jobs where you saved your own verdict.
           </p>
         </>
       )}

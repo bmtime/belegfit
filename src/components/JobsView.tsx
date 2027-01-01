@@ -7,7 +7,7 @@ import { PROMPT_VERSION } from "@/lib/prompts";
 import { supabase } from "@/lib/supabase-client";
 import { STATUSES, type Job, type JobStatus } from "@/lib/types";
 import { callApi, fmtDate, fmtDay, today } from "./api";
-import { track, useTasks } from "./tasks";
+import { cancelTasks, enqueue, queueAvailable, track, useTasks } from "./tasks";
 
 const ORDER: JobStatus[] = ["saved", "applied", "interview", "offer", "rejected", "skipped"];
 type Verdict = "apply" | "stretch" | "skip";
@@ -331,7 +331,20 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
   const plan = useMemo(() => planRechecks(jobs, cvs, hasMaster, PROMPT_VERSION), [jobs, cvs, hasMaster]);
   const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
-  const [run, setRun] = useState<{ ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string | null>; stopped: boolean } | null>(null);
+  type RunState = { ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string | null>; stopped: boolean; taskOf?: Record<string, string> };
+  const [started, setRun] = useState<RunState | null>(null);
+  const all = useTasks();
+  // With the server queue, progress comes from the tasks themselves (it survives changing page).
+  const run: RunState | null = useMemo(() => {
+    if (!started?.taskOf) return started;
+    const st = (id: string) => all.find((t) => t.id === started.taskOf![id]);
+    return {
+      ...started,
+      done: started.ids.filter((id) => st(id)?.status === "done"),
+      failed: Object.fromEntries(started.ids.filter((id) => st(id)?.status === "error").map((id) => [id, st(id)!.error ?? "Failed"])),
+      stopped: started.ids.some((id) => st(id)?.status === "cancelled"),
+    };
+  }, [started, all]);
   const [stop, setStop] = useState(false);
   const stopRef = useMemo(() => ({ v: false }), []);
   const byId = new Map(jobs.map((j) => [j.id, j]));
@@ -339,7 +352,9 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
   const sel = (p: RecheckPlan) => (picked ? !!picked[p.jobId] : p.pick);
   // By default the check itself picks the CV (it looks at all of them); you can still force one.
   const cvOf = (p: RecheckPlan) => cvs.find((c) => c.id === choice[p.jobId]) ?? null;
-  const running = !!run && run.done.length + Object.keys(run.failed).length < run.ids.length && !run.stopped;
+  const running = !!run && (run.taskOf
+    ? run.ids.some((id) => ["queued", "running"].includes(all.find((t) => t.id === run.taskOf![id])?.status ?? ""))
+    : run.done.length + Object.keys(run.failed).length < run.ids.length && !run.stopped);
 
   async function start() {
     const rows = plan.filter(sel);
@@ -354,6 +369,18 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
       cv: Object.fromEntries(rows.map((r) => [r.jobId, cvOf(r)?.name ?? null])),
       stopped: false,
     };
+    if (queueAvailable()) {
+      // All go into the server queue at once; it runs them one at a time. You can leave the page.
+      const added = await enqueue(
+        rows.map((r) => {
+          const j = byId.get(r.jobId)!;
+          const cv = cvOf(r);
+          return { kind: "check" as const, label: "Fit check", detail: `${j.title || "Untitled role"} · ${cv?.name ?? "all your CVs"}`, payload: { ad: j.ad, url: j.url ?? undefined, jobId: j.id, cvId: cv?.id }, jobId: j.id };
+        }),
+      );
+      setRun({ ...state, taskOf: Object.fromEntries(rows.map((r, i) => [r.jobId, added[i].id])) });
+      return;
+    }
     setRun({ ...state });
     // One at a time, so the model's rate limit isn't hit and each result shows up as it lands.
     for (const r of rows) {
@@ -410,8 +437,8 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
       </div>
       <p className="muted small" style={{ margin: 0 }}>
         Each ticked job gets a full new fit check against all your CVs and your Career Master, and the check picks the CV that fits best (never
-        LinkedIn). To force a CV, choose it. Your notes stay; drafts are cleared, since they were written from the old report. Jobs run one at a time,
-        about a minute or two each, and you can leave this page.
+        LinkedIn). To force a CV, choose it. Your notes stay; drafts are cleared, since they were written from the old report. Jobs run one at a time on
+        the server, about half a minute each: you can leave this page or close the tab, and Tasks shows progress.
       </p>
       <div className="scroll">
         <table className="t">
@@ -468,7 +495,7 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
                             <span className="muted">{j.cv_name}</span>
                           </div>
                         )}
-                        {st && <div className={st === "failed" ? "err-text" : "muted"}>{st === "failed" ? run.failed[p.jobId] : st === "waiting" ? (run.done.length + Object.keys(run.failed).length === run.ids.indexOf(p.jobId) ? "checking…" : "waiting") : st}</div>}
+                        {st && <div className={st === "failed" ? "err-text" : "muted"}>{st === "failed" ? run.failed[p.jobId] : st === "waiting" ? (run.taskOf ? (all.find((t) => t.id === run.taskOf![p.jobId])?.status === "running" ? "checking…" : "waiting") : run.done.length + Object.keys(run.failed).length === run.ids.indexOf(p.jobId) ? "checking…" : "waiting") : st}</div>}
                       </>
                     ) : (
                       <select value={choice[p.jobId] ?? ""} onChange={(e) => setChoice({ ...choice, [p.jobId]: e.target.value })} aria-label="CV to use" style={{ width: "auto", maxWidth: 220 }}>
@@ -499,7 +526,12 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
             <span className="muted small">
               {run!.done.length + Object.keys(run!.failed).length} of {run!.ids.length} done
             </span>
-            <button className="btn" disabled={stop} onClick={() => { stopRef.v = true; setStop(true); }}>
+            <button className="btn" disabled={stop} onClick={() => {
+              stopRef.v = true;
+              setStop(true);
+              // Queued ones are taken out; the one running finishes.
+              if (run?.taskOf) cancelTasks(run.ids.map((id) => run.taskOf![id]).filter((tid) => all.find((t) => t.id === tid)?.status === "queued"));
+            }}>
               {stop ? "Stopping after this one…" : "Stop after this one"}
             </button>
           </>

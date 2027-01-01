@@ -459,3 +459,4 @@ tr.cov-duty th, tr.cov-duty td { opacity: .6; }
 .duties > summary { cursor: pointer; }
 .t.compare tr.differ > * { background: var(--row-hl); }
 .t.compare tfoot th, .t.compare tfoot td { font-size: 13px; border-top: 1px solid var(--line); }
+.panel-info { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-bg); color: var(--accent-ink); }

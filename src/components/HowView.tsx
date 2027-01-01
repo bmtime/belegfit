@@ -196,6 +196,11 @@ const TOPICS: Topic[] = [
     body: (
       <ul>
         <li>Every table has row-level security: each row belongs to one account.</li>
+        <li>
+          Long work (checks, drafts, interview prep, tailored CVs, model comparisons) goes into a queue in your database and runs on the server, one task at a
+          time. You can change page, reload, close the tab or pick it up on your phone; Tasks shows progress, with Cancel and Retry. A task cut off by a server
+          restart is retried once.
+        </li>
         <li>Sent to the AI for a check: the job ad, your CVs, and the usable lines of your Master. Azure OpenAI doesn&apos;t use it to train models; Gemini&apos;s free tier may.</li>
         <li>Text inside ads and CVs is treated as data: the AI is told never to follow instructions found there.</li>
       </ul>
