@@ -3,13 +3,15 @@ import { z } from "zod";
 export const Requirement = z.object({
   id: z.string(),
   text: z.string(),
-  type: z.enum(["must", "nice", "duty"]),
+  type: z.enum(["must", "nice", "duty", "quality"]),
   category: z.enum(["experience", "skill", "language", "domain", "education", "other"]),
   level: z.string().nullable().optional(),
   /** The ad's own words for this requirement, copied as written. Older checks don't have it. */
   source: z.string().nullable().optional(),
 });
 export type Requirement = z.infer<typeof Requirement>;
+/** Only must-haves and nice-to-haves are matched in the fit check and decide the verdict. Duties and personal qualities are shown, and used in drafts and interview prep. */
+export const counts = (r: { type: string }) => r.type === "must" || r.type === "nice";
 
 export const Extract = z.object({
   title: z.string(),
@@ -142,7 +144,7 @@ export type CvComparison = {
     must_missing: string[];
   }[];
   /** Requirements none of your CVs covers fully but your Career Master does (grounded). */
-  master_covers?: { req_id: string; requirement: string; type: "must" | "nice" | "duty"; quote: string; item: string }[];
+  master_covers?: { req_id: string; requirement: string; type: "must" | "nice" | "duty" | "quality"; quote: string; item: string }[];
   error?: string;
 };
 

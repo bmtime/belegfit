@@ -170,7 +170,7 @@ function additions(reqs: Requirement[], rows: CoverageRow[], cvId: string, docs:
   const name = (id: string) => docs.find((d) => d.id === id)?.name ?? id;
   const out: Addition[] = [];
   for (const q of reqs) {
-    if (q.type === "duty") continue;
+    if (q.type !== "must" && q.type !== "nice") continue;
     const r = rows.find((x) => x.req_id === q.id);
     if (!r) continue;
     const now = r.by[cvId] ?? "missing";
@@ -181,7 +181,7 @@ function additions(reqs: Requirement[], rows: CoverageRow[], cvId: string, docs:
       .sort((a, b) => RANK[b.strength] - RANK[a.strength] || Number(b.docs.includes(MASTER_ID)) - Number(a.docs.includes(MASTER_ID)))[0];
     if (!src) continue;
     const from = src.docs.includes(MASTER_ID) ? MASTER_ID : src.docs[0];
-    out.push({ req_id: q.id, requirement: q.text, type: q.type, text: src.text, from, from_name: from === MASTER_ID ? "Career Master" : name(from), now });
+    out.push({ req_id: q.id, requirement: q.text, type: q.type as "must" | "nice", text: src.text, from, from_name: from === MASTER_ID ? "Career Master" : name(from), now });
   }
   // Must-haves first.
   return out.sort((a, b) => Number(a.type === "nice") - Number(b.type === "nice"));
@@ -189,7 +189,7 @@ function additions(reqs: Requirement[], rows: CoverageRow[], cvId: string, docs:
 
 const score = (reqs: Requirement[], rows: CoverageRow[], id: string) =>
   reqs.reduce((s, q) => {
-    if (q.type === "duty") return s;
+    if (q.type !== "must" && q.type !== "nice") return s;
     const st = rows.find((r) => r.req_id === q.id)?.by[id] ?? "missing";
     return s + (q.type === "must" ? 2 : 1) * RANK[st];
   }, 0);

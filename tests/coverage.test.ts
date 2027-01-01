@@ -140,3 +140,18 @@ describe("duties in drafts", () => {
     expect(draft.trace.map((t) => t.step)).toContain("match duties");
   });
 });
+
+import { ruleVerdict } from "../src/lib/grounding";
+describe("the v7 rule", () => {
+  const musts = Array.from({ length: 9 }, (_, i) => req(`r${i}`, `skill ${i}`));
+  const m = (id: string, status: "matched" | "partial" | "missing") => ({ req_id: id, status, cv_lines: [], quote: "", note: "", downgraded: false });
+  it("allows up to a third partly covered", () => {
+    expect(ruleVerdict(musts, musts.map((q, i) => m(q.id, i < 3 ? "partial" : "matched")))).toBe("apply");
+    expect(ruleVerdict(musts, musts.map((q, i) => m(q.id, i < 4 ? "partial" : "matched")))).toBe("stretch");
+  });
+  it("skips with two missing, and ignores personal qualities", () => {
+    expect(ruleVerdict(musts, musts.map((q, i) => m(q.id, i < 2 ? "missing" : "matched")))).toBe("skip");
+    const withQ = [...musts, req("q1", "Deep curiosity", "must")].map((q) => (q.id === "q1" ? { ...q, type: "quality" as const } : q));
+    expect(ruleVerdict(withQ as never, musts.map((q) => m(q.id, "matched")))).toBe("apply");
+  });
+});

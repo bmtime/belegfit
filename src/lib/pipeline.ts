@@ -26,6 +26,7 @@ import {
   type MasterHint,
   type Requirement,
   type TraceStep,
+  counts,
 } from "./schemas";
 
 const MAX_AD = 20_000;
@@ -123,7 +124,7 @@ export async function runCheck(
     verdict: ve.data,
     rule_verdict: rule,
     // The fit bar counts what you need to bring; duties are shown but not counted.
-    counts: countMatches(matches.filter((m) => requirements.find((r) => r.id === m.req_id)?.type !== "duty")),
+    counts: countMatches(matches.filter((m) => counts(requirements.find((r) => r.id === m.req_id) ?? { type: "must" }))),
     trace,
     prompt_version: PROMPT_VERSION,
   };
@@ -152,8 +153,9 @@ export async function runCheckAll(
   const requirements = ex.data.requirements.map((r, i) => ({ ...r, id: r.id || `r${i + 1}` }));
   // Duties (what you'd do in the job) are kept and shown, but only requirements are matched here.
   // Drafts and interview prep match the duties, where they help.
-  const reqs = requirements.filter((r) => r.type !== "duty");
+  const reqs = requirements.filter(counts);
   const duties = requirements.filter((r) => r.type === "duty").map((r) => r.text);
+  const qualities = requirements.filter((r) => r.type === "quality").map((r) => r.text);
 
   const pool = buildPool(
     opts.docs.map((d) => ({ id: d.id, text: d.text.slice(0, MAX_CV) })),
@@ -189,7 +191,7 @@ export async function runCheckAll(
     {
       task: "verdict",
       system: verdictPrompt.system,
-      user: verdictPrompt.user(JSON.stringify({ job: { ...jobSummary(ex.data), duties }, evidence: evidenceList(reqs, matches), rule_verdict: rule })),
+      user: verdictPrompt.user(JSON.stringify({ job: { ...jobSummary(ex.data), duties, qualities }, evidence: evidenceList(reqs, matches), rule_verdict: rule })),
     },
     Verdict,
   );
@@ -308,6 +310,7 @@ export async function runInterview(llm: Llm, cvText: string, check: CheckResult,
     job: jobSummary(check.extract),
     evidence: evidenceList(check.extract.requirements, check.matches),
     ...(duties?.evidence.length ? { duty_evidence: duties.evidence } : {}),
+    qualities: check.extract.requirements.filter((r) => r.type === "quality").map((r) => r.text),
     gaps: check.verdict.gaps,
     cv: cvForPrompt(cv),
     ...(master?.length ? { career_master: master.map((l) => `[M${l.n}] ${l.text}`).join("\n") } : {}),
@@ -385,7 +388,7 @@ function jobSummary(e: Extract) {
 
 function evidenceList(requirements: Extract["requirements"], matches: GroundedMatch[]) {
   const byId = new Map(matches.map((m) => [m.req_id, m]));
-  return requirements.filter((r) => r.type !== "duty").map((r) => {
+  return requirements.filter(counts).map((r) => {
     const m = byId.get(r.id);
     return {
       requirement: r.text,

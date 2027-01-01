@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase-client";
 import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
+import { counts } from "@/lib/schemas";
 import type { Decision, DecisionKind, Strength } from "@/lib/coverage";
 import { shortNames } from "@/lib/master";
 import { MIGRATION_HINT } from "@/lib/runs";
@@ -85,8 +86,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
 
   if (!r) return <div className="error">This job has no fit report yet.</div>;
   // The table shows what you need to bring; the job's duties are listed separately, folded.
-  const reqs = r.extract.requirements.filter((q) => q.type !== "duty");
+  const reqs = r.extract.requirements.filter(counts);
   const duties = r.extract.requirements.filter((q) => q.type === "duty");
+  const qualities = r.extract.requirements.filter((q) => q.type === "quality");
   const byId = new Map(r.matches.map((m) => [m.req_id, m]));
   const n = Math.max(reqs.length, 1);
   const canNote = "feedback" in job;
@@ -295,6 +297,21 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               </tbody>
             </table>
           </div>
+          {qualities.length > 0 && (
+            <details className="card duties">
+              <summary>
+                <b>Personal qualities they ask for</b> <span className="muted small">· {qualities.length} from the ad</span>
+              </summary>
+              <p className="muted small" style={{ margin: "6px 0" }}>
+                A CV can&apos;t really prove these, so they don&apos;t decide the verdict. The interview judges them: interview prep gives you a question to show the most important one.
+              </p>
+              <ul className="tight small">
+                {qualities.map((q) => (
+                  <li key={q.id}>{q.text}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           {duties.length > 0 && (
             <details className="card duties">
               <summary>
@@ -1166,7 +1183,7 @@ function Coverage({ job, disabled, onUse }: { job: Job; disabled: boolean; onUse
       .select("id, name, text")
       .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((x) => x.text.trim())));
   }, []);
-  const reqs = r.extract.requirements.filter((q) => q.type !== "duty");
+  const reqs = r.extract.requirements.filter(counts);
   const gone = !!job.cv_name && cvs !== null && !cvs.some((x) => x.id === job.cv_id);
   const names = c ? shortNames(c.docs.map((d) => d.name)) : [];
   return (

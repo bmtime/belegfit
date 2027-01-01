@@ -24,7 +24,7 @@ On My CV, click **Import LinkedIn export (.zip)** and upload the file from Linke
 ## How it works
 
 ```
-job ad ──► 1 extract ──► 2 match ───────────► grounding check ──► per CV + together ──► decision ──► 3 verdict   (fit report, v6)
+job ad ──► 1 extract ──► 2 match ───────────► grounding check ──► per CV + together ──► decision ──► 3 verdict   (fit report, v7)
               │          all CVs + LinkedIn     (code, no AI)       (code, no AI)       send / adjust /   for the
           must / nice    + Career Master in                                             tailor / don't    chosen CV
           / duty         one call, each quote                                           tailor
@@ -35,7 +35,7 @@ fit report ──► 4 draft ──► 5 fact check                             
                + letter     lists unsupported claims
 ```
 
-Duties ("own the roadmap") are read but not matched in the fit check, so they never decide the verdict; drafts and interview prep match them with your similar work. Lines that appear in several CVs are sent once. The decision logic is plain code in `src/lib/coverage.ts`: *send* if a CV already gets apply; *adjust* if everything together gets apply and a CV gets there with up to 3 added must-have points; *tailor* if it needs more; *don't tailor* if even everything together doesn't get apply. LinkedIn is shown for reference but never suggested, and a tailored CV counts only for the job it was made for.
+Only must-haves and nice-to-haves decide. Duties ("own the roadmap") and personal qualities ("curiosity", "excellent communication") are read but not matched in the fit check; an "or" list stays one requirement that any option meets. The simple rule: apply if no must-have is missing and at most a third are partly covered, skip if two or more are missing, otherwise stretch. Duties and qualities go to drafts and interview prep: drafts and interview prep match them with your similar work. Lines that appear in several CVs are sent once. The decision logic is plain code in `src/lib/coverage.ts`: *send* if a CV already gets apply; *adjust* if everything together gets apply and a CV gets there with up to 3 added must-have points; *tailor* if it needs more; *don't tailor* if even everything together doesn't get apply. LinkedIn is shown for reference but never suggested, and a tailored CV counts only for the job it was made for.
 
 Each model call asks for JSON, validates it with a zod schema and retries once with the error if it's wrong (`src/lib/llm.ts`). Every step is timed and saved with the result.
 

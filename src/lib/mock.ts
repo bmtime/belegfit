@@ -75,7 +75,7 @@ function mockExtract(ad: string) {
     requirements: (lines.length ? lines : [first]).slice(0, 12).map((text, i) => ({
       id: `r${i + 1}`,
       text,
-      type: /plus|nice|advantage|optional|von vorteil|un atout/i.test(text) ? "nice" : /^(own|manage|support|drive|lead|ensure|maintain|act as)\b/i.test(text) ? "duty" : "must",
+      type: /plus|nice|advantage|optional|von vorteil|un atout/i.test(text) ? "nice" : /^(own|manage|support|drive|lead|ensure|maintain|act as)\b/i.test(text) ? "duty" : /curiosity|self-starter|team player|communication skills|attitude/i.test(text) ? "quality" : "must",
       category: /german|french|english|italian|deutsch|français|\b[abc][12]\b/i.test(text) ? "language" : "skill",
       level: (text.match(/\b([ABC][12])\b/) ?? [null, null])[1],
       source: text,

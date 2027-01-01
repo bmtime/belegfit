@@ -93,9 +93,10 @@ export function countMatches(matches: GroundedMatch[]) {
 export function ruleVerdict(requirements: Requirement[], matches: GroundedMatch[]): VerdictValue {
   const status = new Map(matches.map((m) => [m.req_id, m.status]));
   const musts = requirements.filter((r) => r.type === "must");
-  const mustMissing = musts.filter((r) => status.get(r.id) === "missing").length;
+  const mustMissing = musts.filter((r) => (status.get(r.id) ?? "missing") === "missing").length;
   const mustPartial = musts.filter((r) => status.get(r.id) === "partial").length;
-  if (mustMissing === 0 && mustPartial <= 1) return "apply";
+  // Ads are split into many small must-haves, so a few "partly" rows are normal: allow up to a third.
+  if (mustMissing === 0 && mustPartial <= Math.max(1, Math.floor(musts.length / 3))) return "apply";
   if (mustMissing >= 2) return "skip";
   return "stretch";
 }

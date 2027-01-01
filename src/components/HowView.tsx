@@ -84,7 +84,12 @@ const TOPICS: Topic[] = [
       <ul>
         <li>
           <b>Must</b> and <b>nice</b> are what you need to bring, and only these are matched and decide the verdict. <b>Duties</b> are what you&apos;d do in
-          the job (&ldquo;own the roadmap&rdquo;): listed on the job, and matched later, when you draft a letter or prepare for interview.
+          the job (&ldquo;own the roadmap&rdquo;): listed on the job, and matched later, when you draft a letter or prepare for interview. <b>Personal
+          qualities</b> (&ldquo;curiosity&rdquo;, &ldquo;excellent communication&rdquo;) can&apos;t be proven by a CV, so they&apos;re listed too, and interview
+          prep helps you show them.
+        </li>
+        <li>
+          A requirement with &ldquo;or&rdquo; (&ldquo;data platforms, automation, AI or machine learning&rdquo;) stays one requirement: any one option is enough.
         </li>
         <li>For each requirement the AI quotes the lines that prove it. If a quote isn&apos;t in your text, code drops it. That&apos;s what stops the AI claiming things you never wrote.</li>
         <li>Hover a requirement, or tap Show in ad, to see the ad&apos;s own words highlighted.</li>
@@ -96,10 +101,10 @@ const TOPICS: Topic[] = [
         <li>All your lines go in one numbered list. A line that&apos;s in several CVs is sent once and remembers where it lives, so the call stays small.</li>
         <li>Quotes are compared ignoring case, accents and punctuation, and must be at least 3 characters. A quote found on another line is moved there.</li>
         <li>
-          The simple rule: <i>apply</i> if no must-have is missing and at most one is partial; <i>skip</i> if two or more are missing; otherwise <i>stretch</i>.
+          The simple rule: <i>apply</i> if no must-have is missing and at most a third are only partly covered; <i>skip</i> if two or more are missing; otherwise <i>stretch</i>.
           The AI then writes its own verdict (summary, strengths, gaps, what not to claim) for the CV the report is for. Both are kept.
         </li>
-        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v6.</li>
+        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v7.</li>
       </ul>
     ),
   },
