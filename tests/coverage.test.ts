@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildPool, decide, groundPool, matchesFor, MASTER_ID, strengths, verdicts, type CoverageDoc } from "../src/lib/coverage";
 import { getLlm } from "../src/lib/llm";
-import { runCheckAll } from "../src/lib/pipeline";
+import { matchDuties, runCheckAll, runDraft } from "../src/lib/pipeline";
+import { PROMPT_VERSION } from "../src/lib/prompts";
 
 const req = (id: string, text: string, type: "must" | "nice" | "duty" = "must") => ({ id, text, type, category: "skill" as const, level: null, source: "" });
 const docs: CoverageDoc[] = [
@@ -108,7 +109,26 @@ describe("the per-CV report", () => {
     });
     expect(cv.id).toBe("po");
     expect(result.coverage?.docs.map((d) => d.id)).toEqual(["po", "li", MASTER_ID]);
-    expect(result.prompt_version).toBe("v4");
+    expect(result.prompt_version).toBe(PROMPT_VERSION);
+    // Duties are kept but not matched.
+    const duty = result.extract.requirements.find((q) => q.type === "duty")!;
+    expect(duty.text).toMatch(/roadmap/i);
+    expect(result.coverage!.rows.some((r) => r.req_id === duty.id)).toBe(false);
+    expect(result.matches.some((m) => m.req_id === duty.id)).toBe(false);
     expect(result.trace.map((t) => t.step)).toContain("match (all CVs + Master)");
+  });
+});
+
+describe("duties in drafts", () => {
+  it("are matched with similar work in the CV and the Master, quotes checked", async () => {
+    const llm = getLlm("mock");
+    const cvText = "Alex\nOwned the product roadmap for a nutrition platform";
+    const { result } = await runCheckAll(llm, "Product Owner\n- Backlog management in Jira\n- Own the analytics roadmap", {
+      docs: [{ id: "po", name: "PO", text: cvText, kind: "cv", sendable: true }],
+    });
+    const d = await matchDuties(llm, result, cvText, [{ n: 3, text: "Managed risks and dependencies across teams", item: "X" }]);
+    expect(d?.evidence[0]).toMatchObject({ cv_lines: [2] });
+    const draft = await runDraft(llm, cvText, result, "English");
+    expect(draft.trace.map((t) => t.step)).toContain("match duties");
   });
 });

@@ -84,8 +84,9 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   }
 
   if (!r) return <div className="error">This job has no fit report yet.</div>;
-  // Duties (what the job involves) go after what you need to bring.
-  const reqs = [...r.extract.requirements].sort((a, b) => Number(a.type === "duty") - Number(b.type === "duty"));
+  // The table shows what you need to bring; the job's duties are listed separately, folded.
+  const reqs = r.extract.requirements.filter((q) => q.type !== "duty");
+  const duties = r.extract.requirements.filter((q) => q.type === "duty");
   const byId = new Map(r.matches.map((m) => [m.req_id, m]));
   const n = Math.max(reqs.length, 1);
   const canNote = "feedback" in job;
@@ -254,7 +255,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                           )}
                         </div>
                       </th>
-                      <td data-l="Type">{q.type === "must" ? "Must" : q.type === "duty" ? <span className="muted" title="A task of the job, not a requirement. It doesn\u2019t decide the verdict.">Duty</span> : "Nice"}</td>
+                      <td data-l="Type">{q.type === "must" ? "Must" : "Nice"}</td>
                       <td data-l="Status">
                         <StatusCell
                           agent={(m?.status ?? "missing") as MatchStatus}
@@ -294,6 +295,21 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               </tbody>
             </table>
           </div>
+          {duties.length > 0 && (
+            <details className="card duties">
+              <summary>
+                <b>What you&apos;d do in this job</b> <span className="muted small">· {duties.length} dut{duties.length === 1 ? "y" : "ies"} from the ad</span>
+              </summary>
+              <p className="muted small" style={{ margin: "6px 0" }}>
+                Tasks of the job, not requirements: they don&apos;t decide the verdict. Drafts and interview prep match them with your similar work.
+              </p>
+              <ul className="tight small">
+                {duties.map((q) => (
+                  <li key={q.id}>{q.text}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           {peek && peekReq && (
             <div
               className="ad-peek"
@@ -1150,7 +1166,7 @@ function Coverage({ job, disabled, onUse }: { job: Job; disabled: boolean; onUse
       .select("id, name, text")
       .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((x) => x.text.trim())));
   }, []);
-  const reqs = [...r.extract.requirements].sort((a, b) => Number(a.type === "duty") - Number(b.type === "duty"));
+  const reqs = r.extract.requirements.filter((q) => q.type !== "duty");
   const gone = !!job.cv_name && cvs !== null && !cvs.some((x) => x.id === job.cv_id);
   const names = c ? shortNames(c.docs.map((d) => d.name)) : [];
   return (
@@ -1196,10 +1212,10 @@ function Coverage({ job, disabled, onUse }: { job: Job; disabled: boolean; onUse
               {reqs.map((q) => {
                 const row = c.rows.find((x) => x.req_id === q.id);
                 return (
-                  <tr key={q.id} className={q.type === "duty" ? "cov-duty" : undefined}>
+                  <tr key={q.id}>
                     <th scope="row">
                       {q.text}
-                      <span className="muted small"> · {q.type === "must" ? "must" : q.type === "duty" ? "duty" : "nice"}</span>
+                      <span className="muted small"> · {q.type === "must" ? "must" : "nice"}</span>
                     </th>
                     {c.docs.map((d) => {
                       const s = row?.by[d.id] ?? "missing";

@@ -76,15 +76,15 @@ const TOPICS: Topic[] = [
     gist: "The AI reads the ad, then matches each requirement against all your material in one go. Code checks every quote.",
     steps: [
       { label: "Read the ad", who: "ai", sub: "must · nice · duty" },
-      { label: "Match everything", who: "ai", sub: "all CVs + Master, one call" },
+      { label: "Match requirements", who: "ai", sub: "all CVs + Master, one call" },
       { label: "Check quotes", who: "code", sub: "is it really in your text?" },
       { label: "Per CV + together", who: "code" },
     ],
     body: (
       <ul>
         <li>
-          <b>Must</b> and <b>nice</b> are what you need to bring. <b>Duties</b> are what you&apos;d do in the job (&ldquo;own the roadmap&rdquo;): shown, but they
-          never decide the verdict.
+          <b>Must</b> and <b>nice</b> are what you need to bring, and only these are matched and decide the verdict. <b>Duties</b> are what you&apos;d do in
+          the job (&ldquo;own the roadmap&rdquo;): listed on the job, and matched later, when you draft a letter or prepare for interview.
         </li>
         <li>For each requirement the AI quotes the lines that prove it. If a quote isn&apos;t in your text, code drops it. That&apos;s what stops the AI claiming things you never wrote.</li>
         <li>Hover a requirement, or tap Show in ad, to see the ad&apos;s own words highlighted.</li>
@@ -99,7 +99,7 @@ const TOPICS: Topic[] = [
           The simple rule: <i>apply</i> if no must-have is missing and at most one is partial; <i>skip</i> if two or more are missing; otherwise <i>stretch</i>.
           The AI then writes its own verdict (summary, strengths, gaps, what not to claim) for the CV the report is for. Both are kept.
         </li>
-        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v4.</li>
+        <li>Every AI answer must be valid JSON in a fixed shape; a bad answer is retried once, then the check stops. The trace at the bottom of a report shows each step&apos;s time and model. This is fit check v5.</li>
       </ul>
     ),
   },
@@ -157,6 +157,7 @@ const TOPICS: Topic[] = [
     ],
     body: (
       <ul>
+        <li>First the job&apos;s duties are matched with your similar work in the CV you send and your Master (same quote check), so the letter and answers can show you&apos;ve done this kind of work.</li>
         <li>Each bullet cites the CV lines it comes from; code checks those lines exist.</li>
         <li>A second AI pass lists any claim your CV doesn&apos;t support. Code checks your wording rules.</li>
         <li>Interview prep gives likely questions, answer outlines from your CV and Master, the gaps they&apos;ll probe, and questions to ask them.</li>

@@ -456,3 +456,4 @@ tr.cov-duty th, tr.cov-duty td { opacity: .6; }
 .dot-legend { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .dot-legend .dot { margin-left: 6px; }
 .decision a.btn, .btns a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.duties > summary { cursor: pointer; }

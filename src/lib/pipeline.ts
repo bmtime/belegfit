@@ -150,6 +150,10 @@ export async function runCheckAll(
   const ex = await askJson(llm, { task: "extract", system: extractPrompt.system, user: extractPrompt.user(ad.slice(0, MAX_AD)) }, Extract);
   trace.push({ step: "extract", ms: ex.ms, model: ex.model, retried: ex.retried });
   const requirements = ex.data.requirements.map((r, i) => ({ ...r, id: r.id || `r${i + 1}` }));
+  // Duties (what you'd do in the job) are kept and shown, but only requirements are matched here.
+  // Drafts and interview prep match the duties, where they help.
+  const reqs = requirements.filter((r) => r.type !== "duty");
+  const duties = requirements.filter((r) => r.type === "duty").map((r) => r.text);
 
   const pool = buildPool(
     opts.docs.map((d) => ({ id: d.id, text: d.text.slice(0, MAX_CV) })),
@@ -159,7 +163,7 @@ export async function runCheckAll(
   if (text.length > MAX_POOL) text = text.slice(0, MAX_POOL);
   const pm = await askJson(
     llm,
-    { task: "match", system: poolMatchPrompt.system, user: poolMatchPrompt.user(JSON.stringify(requirements.map(({ id, text, type, level }) => ({ id, text, type, level }))), text) },
+    { task: "match", system: poolMatchPrompt.system, user: poolMatchPrompt.user(JSON.stringify(reqs.map(({ id, text, type, level }) => ({ id, text, type, level }))), text) },
     PoolMatches,
   );
   trace.push({ step: "match (all CVs + Master)", ms: pm.ms, model: pm.model, retried: pm.retried });
@@ -169,15 +173,15 @@ export async function runCheckAll(
     ...opts.docs.map((d) => ({ id: d.id, name: d.name, kind: d.kind, sendable: d.sendable })),
     ...(opts.master?.length ? [{ id: MASTER_ID, name: "Career Master", kind: "master" as const, sendable: false }] : []),
   ];
-  const grounded = groundPool(requirements, pm.data.matches, pool);
+  const grounded = groundPool(reqs, pm.data.matches, pool);
   const rows = strengths(grounded.rows, docs);
-  const v = verdicts(requirements, rows, docs);
-  const decision = decide(requirements, rows, docs, v.byDoc, v.potential);
+  const v = verdicts(reqs, rows, docs);
+  const decision = decide(reqs, rows, docs, v.byDoc, v.potential);
   const coverage: Coverage = { docs, rows, verdicts: v.byDoc, potential: v.potential, decision, rejected: grounded.rejected };
   const chosen =
     opts.docs.find((d) => d.id === opts.chosenId) ?? opts.docs.find((d) => d.id === decision.cv_id) ?? opts.docs.find((d) => d.sendable) ?? opts.docs[0];
-  const matches = matchesFor(requirements, rows, pool, chosen.id);
-  const rule = ruleVerdict(requirements, matches);
+  const matches = matchesFor(reqs, rows, pool, chosen.id);
+  const rule = ruleVerdict(reqs, matches);
   trace.push({ step: "grounding check + decision", ms: Date.now() - t0, model: "code", retried: false });
 
   const ve = await askJson(
@@ -185,7 +189,7 @@ export async function runCheckAll(
     {
       task: "verdict",
       system: verdictPrompt.system,
-      user: verdictPrompt.user(JSON.stringify({ job: jobSummary(ex.data), evidence: evidenceList(requirements, matches), rule_verdict: rule })),
+      user: verdictPrompt.user(JSON.stringify({ job: { ...jobSummary(ex.data), duties }, evidence: evidenceList(reqs, matches), rule_verdict: rule })),
     },
     Verdict,
   );
@@ -194,7 +198,7 @@ export async function runCheckAll(
   const master_hints = opts.master?.length ? masterHintsFor(rows, pool, chosen.id) : undefined;
   const master_rule_verdict = master_hints
     ? ruleVerdict(
-        requirements,
+        reqs,
         matches.map((m) => {
           const h = master_hints[m.req_id];
           return h && (h.status === "matched" || m.status === "missing") ? { ...m, status: h.status } : m;
@@ -212,11 +216,44 @@ export async function runCheckAll(
       coverage,
       verdict: ve.data,
       rule_verdict: rule,
-      counts: countMatches(matches.filter((m) => requirements.find((r) => r.id === m.req_id)?.type !== "duty")),
+      counts: countMatches(matches),
       trace,
       prompt_version: PROMPT_VERSION,
     },
   };
+}
+
+/**
+ * The job's duties against the CV you send and your Career Master, for the letter and interview
+ * answers ("you'll own the roadmap" → "I owned the roadmap of X"). Same quote check as the fit check.
+ */
+export async function matchDuties(llm: Llm, check: CheckResult, cvText: string, master?: MasterLine[]) {
+  const duties = check.extract.requirements.filter((r) => r.type === "duty");
+  if (!duties.length) return null;
+  const cvId = "cv";
+  const pool = buildPool([{ id: cvId, text: cvText.slice(0, MAX_CV) }], master);
+  const r = await askJson(
+    llm,
+    { task: "match", system: poolMatchPrompt.system, user: poolMatchPrompt.user(JSON.stringify(duties.map(({ id, text, type }) => ({ id, text, type }))), poolForPrompt(pool)) },
+    PoolMatches,
+  );
+  const g = groundPool(duties, r.data.matches, pool);
+  const evidence = g.rows
+    .map((row) => {
+      const q = duties.find((d) => d.id === row.req_id)!;
+      const ev = row.evidence[0];
+      if (!ev) return { duty: q.text, similar_work: "none found", cv_lines: [] as number[], master_lines: [] as number[] };
+      const line = pool.find((l) => l.id === ev.line)!;
+      return {
+        duty: q.text,
+        similar_work: ev.quote,
+        strength: ev.strength,
+        cv_lines: line.at.filter((a) => a.doc === cvId).map((a) => a.n),
+        master_lines: line.at.filter((a) => a.doc === MASTER_ID).map((a) => a.n),
+      };
+    })
+    .filter((x) => x.similar_work !== "none found");
+  return { evidence, step: { step: "match duties", ms: r.ms, model: r.model, retried: r.retried } as TraceStep };
 }
 
 /** Grounded evidence → CV bullets and a letter, then a second model checks the draft against the CV. */
@@ -224,9 +261,12 @@ export async function runDraft(llm: Llm, cvText: string, check: CheckResult, lan
   const cv = numberCv(cvText.slice(0, MAX_CV));
   const trace: TraceStep[] = [];
   const masterText = master?.length ? master.map((l) => `[M${l.n}] ${l.text}`).join("\n") : "";
+  const duties = await matchDuties(llm, check, cvText, master);
+  if (duties) trace.push(duties.step);
   const payload = JSON.stringify({
     job: jobSummary(check.extract),
     evidence: evidenceList(check.extract.requirements, check.matches),
+    ...(duties?.evidence.length ? { duty_evidence: duties.evidence } : {}),
     gaps: check.verdict.gaps,
     dont_claim: check.verdict.dont_claim,
     cv: cvForPrompt(cv),
@@ -263,9 +303,11 @@ export async function runDraft(llm: Llm, cvText: string, check: CheckResult, lan
 /** Fit report → likely interview questions with answers built from the CV. One model call. */
 export async function runInterview(llm: Llm, cvText: string, check: CheckResult, master?: MasterLine[]): Promise<InterviewResult> {
   const cv = numberCv(cvText.slice(0, MAX_CV));
+  const duties = await matchDuties(llm, check, cvText, master);
   const payload = JSON.stringify({
     job: jobSummary(check.extract),
     evidence: evidenceList(check.extract.requirements, check.matches),
+    ...(duties?.evidence.length ? { duty_evidence: duties.evidence } : {}),
     gaps: check.verdict.gaps,
     cv: cvForPrompt(cv),
     ...(master?.length ? { career_master: master.map((l) => `[M${l.n}] ${l.text}`).join("\n") } : {}),
@@ -278,7 +320,7 @@ export async function runInterview(llm: Llm, cvText: string, check: CheckResult,
       cv.map((l) => l.n),
       r.data.questions.map((q) => q.cv_lines).filter((refs) => refs.length > 0),
     ),
-    trace: [{ step: "interview", ms: r.ms, model: r.model, retried: r.retried }],
+    trace: [...(duties ? [duties.step] : []), { step: "interview", ms: r.ms, model: r.model, retried: r.retried }],
     prompt_version: PROMPT_VERSION,
   };
 }
@@ -343,7 +385,7 @@ function jobSummary(e: Extract) {
 
 function evidenceList(requirements: Extract["requirements"], matches: GroundedMatch[]) {
   const byId = new Map(matches.map((m) => [m.req_id, m]));
-  return requirements.map((r) => {
+  return requirements.filter((r) => r.type !== "duty").map((r) => {
     const m = byId.get(r.id);
     return {
       requirement: r.text,
