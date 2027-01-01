@@ -1081,15 +1081,23 @@ function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite
           the job&apos;s title or focus differs from your role CVs.
         </div>
       )}
+      <div className="muted small">
+        &ldquo;Start from&rdquo; sets the structure: section order, headings, competency groups, how much older career it shows. Content comes from all
+        your CVs and your Master either way. Pick the CV closest to this kind of role.
+      </div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select value={base} onChange={(e) => setBase(e.target.value)} aria-label="Layout from" style={{ width: "auto" }}>
-          <option value="">Layout: {job.cv_name ?? "closest CV"}</option>
-          {(cvs ?? []).map((c) => (
-            <option key={c.id} value={c.id}>
-              Layout: {c.name}
-            </option>
-          ))}
-        </select>
+        <label className="small" style={{ flexDirection: "row", alignItems: "center", gap: 6, fontWeight: 400 }}>
+          Start from
+          <select value={base} onChange={(e) => setBase(e.target.value)} style={{ width: "auto" }}>
+            <option value="">{job.cv_name && (cvs ?? []).some((c) => c.id === job.cv_id) ? `${job.cv_name} (used for this report)` : "the closest CV"}</option>
+            {(cvs ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {/linkedin/i.test(c.name) ? " (not recommended: lists every earlier role)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
         <button className={weak ? "btn primary" : "btn"} disabled={disabled || !!running} onClick={make}>
           {running ? "Writing… about a minute" : "Create a tailored CV"}
         </button>
