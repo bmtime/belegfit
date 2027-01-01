@@ -1,12 +1,16 @@
 import { askJson, type Llm } from "./llm";
 import { badLineRefs, countMatches, cvForPrompt, groundMatches, normalize, numberCv, reqKey, ruleVerdict } from "./grounding";
-import { groundRules, rulesFromText, type DocRole, type Master, type MasterLine, type WordingRules } from "./master";
-import { docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
+import { unsupportedTerms } from "./tailor";
+import { groundRules, lintText, rulesFromText, type DocRole, type Master, type MasterLine, type WordingRules } from "./master";
+import { tailorPrompt, docRolesPrompt, masterRulesPrompt, draftPrompt, extractPrompt, factCheckPrompt, interviewPrompt, matchPrompt, PROMPT_VERSION, reassessPrompt, verdictPrompt } from "./prompts";
 import {
   DocRolesZ,
   Draft,
   Extract,
   MasterRulesZ,
+  TailorZ,
+  type TailorIssue,
+  type TailorResult,
   FactCheck,
   Interview,
   Matches,
@@ -97,10 +101,23 @@ export async function runCheck(
     }
   }
 
+  // If everything in your Master counted: the rule's verdict with the Master's evidence added.
+  const master_rule_verdict = master_hints
+    ? ruleVerdict(
+        requirements,
+        matches.map((m) => {
+          const h = master_hints![m.req_id];
+          const better = h && (h.status === "matched" || m.status === "missing");
+          return better ? { ...m, status: h.status } : m;
+        }),
+      )
+    : undefined;
+
   return {
     extract: { ...ex.data, requirements },
     matches,
     ...(master_hints ? { master_hints } : {}),
+    ...(master_rule_verdict ? { master_rule_verdict } : {}),
     verdict: ve.data,
     rule_verdict: rule,
     counts: countMatches(matches),
@@ -110,15 +127,17 @@ export async function runCheck(
 }
 
 /** Grounded evidence → CV bullets and a letter, then a second model checks the draft against the CV. */
-export async function runDraft(llm: Llm, cvText: string, check: CheckResult, language: string): Promise<DraftResult> {
+export async function runDraft(llm: Llm, cvText: string, check: CheckResult, language: string, master?: MasterLine[]): Promise<DraftResult> {
   const cv = numberCv(cvText.slice(0, MAX_CV));
   const trace: TraceStep[] = [];
+  const masterText = master?.length ? master.map((l) => `[M${l.n}] ${l.text}`).join("\n") : "";
   const payload = JSON.stringify({
     job: jobSummary(check.extract),
     evidence: evidenceList(check.extract.requirements, check.matches),
     gaps: check.verdict.gaps,
     dont_claim: check.verdict.dont_claim,
     cv: cvForPrompt(cv),
+    ...(masterText ? { career_master: masterText } : {}),
   });
 
   const dr = await askJson(llm, { task: "draft", system: draftPrompt.system, user: draftPrompt.user(payload, language) }, Draft);
@@ -127,7 +146,7 @@ export async function runDraft(llm: Llm, cvText: string, check: CheckResult, lan
   const draftText = [...dr.data.bullets.map((b) => `- ${b.text}`), "", dr.data.letter].join("\n");
   const fc = await askJson(
     llm,
-    { task: "factcheck", system: factCheckPrompt.system, user: factCheckPrompt.user(cvForPrompt(cv), draftText) },
+    { task: "factcheck", system: factCheckPrompt.system, user: factCheckPrompt.user(cvForPrompt(cv), draftText, masterText) },
     FactCheck,
   );
   trace.push({ step: "fact check", ms: fc.ms, model: fc.model, retried: fc.retried });
@@ -136,23 +155,27 @@ export async function runDraft(llm: Llm, cvText: string, check: CheckResult, lan
     language,
     draft: dr.data,
     factcheck: fc.data,
-    bad_line_refs: badLineRefs(
-      cv.map((l) => l.n),
-      dr.data.bullets.map((b) => b.cv_lines),
-    ),
+    // A bullet may rest on CV lines, Master lines, or both; count references that don't exist.
+    bad_line_refs: dr.data.bullets.reduce((sum, b) => {
+      const cvBad = b.cv_lines.filter((n) => !cv.some((l) => l.n === n)).length;
+      const mBad = (b.master_lines ?? []).filter((n) => !master?.some((l) => l.n === n)).length;
+      const none = b.cv_lines.length === 0 && (b.master_lines ?? []).length === 0 ? 1 : 0;
+      return sum + cvBad + mBad + none;
+    }, 0),
     trace,
     prompt_version: PROMPT_VERSION,
   };
 }
 
 /** Fit report → likely interview questions with answers built from the CV. One model call. */
-export async function runInterview(llm: Llm, cvText: string, check: CheckResult): Promise<InterviewResult> {
+export async function runInterview(llm: Llm, cvText: string, check: CheckResult, master?: MasterLine[]): Promise<InterviewResult> {
   const cv = numberCv(cvText.slice(0, MAX_CV));
   const payload = JSON.stringify({
     job: jobSummary(check.extract),
     evidence: evidenceList(check.extract.requirements, check.matches),
     gaps: check.verdict.gaps,
     cv: cvForPrompt(cv),
+    ...(master?.length ? { career_master: master.map((l) => `[M${l.n}] ${l.text}`).join("\n") } : {}),
   });
   const r = await askJson(llm, { task: "interview", system: interviewPrompt.system, user: interviewPrompt.user(payload) }, Interview);
   return {
@@ -289,4 +312,62 @@ export async function matchMaster(llm: Llm, reqs: Requirement[], master: MasterL
     hints[g.req_id] = { status: g.status as "matched" | "partial", quote: g.quote, line, item: master.find((l) => l.n === line)?.item ?? "", note: g.note };
   }
   return { hints, ms: mh.ms, model: mh.model, retried: mh.retried };
+}
+
+/**
+ * A CV tailored to one job, built only from your own material: the closest CV's layout, the best
+ * lines from all your CVs, and facts from your Career Master. Code then checks it: every line must
+ * cite real source lines, every number, tool and name must appear in your material, and your
+ * wording rules must hold. Problems are listed for you to fix before using it.
+ */
+export async function runTailor(
+  llm: Llm,
+  check: CheckResult,
+  base: { name: string; text: string },
+  others: { name: string; text: string }[],
+  master: MasterLine[],
+  rules: WordingRules | null,
+): Promise<TailorResult> {
+  const baseLines = numberCv(base.text.slice(0, MAX_CV));
+  const otherLines = others.slice(0, 6).map((cv, k) => ({ name: cv.name, lines: numberCv(cv.text.slice(0, 8000)) }));
+  const src = new Map<string, string>();
+  baseLines.forEach((l) => src.set(`B${l.n}`, l.text));
+  otherLines.forEach((cv, k) => cv.lines.forEach((l) => src.set(`C${k + 2}-${l.n}`, l.text)));
+  master.forEach((l) => src.set(`M${l.n}`, l.text));
+
+  const payload = JSON.stringify({
+    job: jobSummary(check.extract),
+    requirements: evidenceList(check.extract.requirements, check.matches).map((e) => ({ requirement: e.requirement, type: e.type, status_in_base_cv: e.status })),
+    base_cv: baseLines.map((l) => `[B${l.n}] ${l.text}`).join("\n"),
+    other_cvs: otherLines.map((cv, k) => `CV ${k + 2} (${cv.name}):\n` + cv.lines.map((l) => `[C${k + 2}-${l.n}] ${l.text}`).join("\n")).join("\n\n"),
+    career_master: master.map((l) => `[M${l.n}] ${l.text}`).join("\n"),
+    wording_rules: rules ?? { avoid: [], led_only: [] },
+  });
+  const r = await askJson(llm, { task: "tailor", system: tailorPrompt.system, user: tailorPrompt.user(payload) }, TailorZ);
+
+  const issues: TailorIssue[] = [];
+  const allSources = [...src.values()];
+  const lines = r.data.lines;
+  lines.forEach((l, i) => {
+    const text = l.text.trim();
+    if (!text) return;
+    const n = i + 1;
+    const cited = l.sources.filter((id) => id !== "target");
+    const unknown = cited.filter((id) => !src.has(id));
+    if (unknown.length) issues.push({ line: n, text, problem: `Cites lines that don't exist: ${unknown.join(", ")}.` });
+    const isHeadline = l.sources.includes("target");
+    if (!cited.length && !isHeadline && !/^[\p{Lu}\s&/-]{4,}$/u.test(text)) issues.push({ line: n, text, problem: "No source given for this line." });
+    const terms = unsupportedTerms(text, isHeadline ? [...allSources, check.extract.title] : allSources);
+    if (terms.length) issues.push({ line: n, text, problem: `Not found in your Master or CVs: ${terms.join(", ")}.` });
+  });
+  const text = lines.map((l) => l.text).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  for (const x of lintText(text, rules)) issues.push({ line: 0, text: x.excerpt, problem: `Wording rule: "${x.match}". ${x.reason}` });
+  // The base CV's dated roles must all still be there, unchanged.
+  const out = normalize(text);
+  for (const l of baseLines) {
+    if (/(19|20)\d{2}/.test(l.text) && l.text.length < 90 && !out.includes(normalize(l.text))) {
+      issues.push({ line: 0, text: l.text, problem: "This dated line from your CV is missing or was changed." });
+    }
+  }
+  return { name: r.data.name, text, issues, base_cv: base.name, model: r.model, ms: r.ms };
 }

@@ -56,32 +56,33 @@ export const draftPrompt = {
   system: `You write application material for a job seeker. ${DATA_RULE}
 Use ONLY facts in the CV. Never invent numbers, titles, tools, languages or results.
 Return JSON only:
-{"bullets": [{"text": string, "cv_lines": number[], "targets": string}], "letter": string}
+{"bullets": [{"text": string, "cv_lines": number[], "master_lines": number[], "targets": string}], "letter": string}
 Rules:
 - 3 to 5 CV bullets. Each rewrites real CV lines to speak to one requirement. "cv_lines" lists the CV line numbers used. "targets" names the requirement.
+- You may also get "career_master": the candidate's own private record of their work, numbered [M1]... It is true about them and often has what the CV leaves out. A bullet may use those facts; list the numbers in "master_lines" (e.g. [4] for [M4]). Prefer this for requirements the CV misses.
 - The letter: 150 to 220 words, in the language requested. State the biggest gap honestly in one sentence, with any real step the CV shows towards closing it.
 - Plain, specific sentences. Avoid: "passionate", "dynamic", "I am excited", "leverage", "synergy", "proven track record", "fast-paced".`,
   user: (payload: string, language: string) => `Language for the letter: ${language}\n<evidence>\n${payload}\n</evidence>`,
 };
 
 export const factCheckPrompt = {
-  system: `You are a strict fact checker. You get a CV and a draft written from it. ${DATA_RULE}
-List every claim in the draft that the CV does not support: invented numbers, titles, tools, languages, levels, employers, results or responsibilities. A fair rewording is fine.
+  system: `You are a strict fact checker. You get a CV, sometimes the candidate's private record of their work ("master"), and a draft written from them. ${DATA_RULE}
+List every claim in the draft that neither the CV nor the master supports: invented numbers, titles, tools, languages, levels, employers, results or responsibilities. A fair rewording is fine.
 Return JSON only: {"unsupported": [{"claim": string, "reason": string}]}. Return an empty list if everything is supported.`,
-  user: (cv: string, draft: string) => `<cv>\n${cv}\n</cv>\n<draft>\n${draft}\n</draft>`,
+  user: (cv: string, draft: string, master = "") => `<cv>\n${cv}\n</cv>\n${master ? `<master>\n${master}\n</master>\n` : ""}<draft>\n${draft}\n</draft>`,
 };
 
 export const interviewPrompt = {
   system: `You prepare a job seeker for an interview. ${DATA_RULE}
 You get the job, checked evidence from their CV, their gaps, and the numbered CV.
 Return JSON only:
-{"questions": [{"question": string, "why": string, "answer_outline": string[], "cv_lines": number[]}],
+{"questions": [{"question": string, "why": string, "answer_outline": string[], "cv_lines": number[], "master_lines": number[]}],
  "weak_spots": [{"topic": string, "how_to_answer": string}],
  "ask_them": string[]}
 Rules:
 - 6 to 8 questions this employer is likely to ask, given THIS ad: a mix of motivation, experience, the hardest must-haves, and one behavioural question.
 - "why": one sentence on what the interviewer is checking.
-- "answer_outline": 2 to 4 short bullet points in STAR form (situation, task, action, result) built ONLY from CV facts. "cv_lines" lists the CV lines used. If the CV has nothing, say so and suggest how to answer honestly.
+- "answer_outline": 2 to 4 short bullet points in STAR form (situation, task, action, result) built ONLY from CV facts, or from "career_master" (the candidate's own private record, numbered [M1]..., often with more detail and projects than the CV). "cv_lines" lists the CV lines used; "master_lines" the Master lines used. If neither has anything, say so and suggest how to answer honestly.
 - "weak_spots": up to 3 gaps the interviewer will probe, each with an honest way to answer. Never suggest overstating.
 - "ask_them": 3 to 5 sharp questions for the candidate to ask, specific to this role.
 - Write in English, plainly. No filler.`,
@@ -135,4 +136,23 @@ Rules:
 - Leave out jobs given only as a summary without a title and dates (for example "Earlier career: ...").
 - "schools": the name of each school or university, copied exactly.`,
   user: (cv: string) => `<cv>\n${cv}\n</cv>`,
+};
+
+export const tailorPrompt = {
+  system: `You build a CV tailored to one job, for a job seeker, from their own material only. ${DATA_RULE}
+You get: the job and its requirements; "base_cv" (numbered B1...), the CV whose layout to follow; "other_cvs" (numbered like C2-7: CV 2, line 7); "career_master", their private full record (numbered M1...); and "wording_rules".
+Return JSON only:
+{"name": string, "lines": [{"text": string, "sources": string[]}]}
+Rules:
+- "name": a short name for this CV, e.g. "Solution Owner (tailored)".
+- "lines": the whole CV, one line per entry, in order, following the base CV's layout and section headings. Use "" for a blank line.
+- Copy exactly, citing the base line: the name, the contact line, section headings, employer lines, every job title with its dates, the education and language lines. Never add, rename or re-date a job, employer or degree.
+- Line 2 is a headline that targets this job's title, e.g. "Solution Owner | AI & Analytics | Full Stack". It is a label: the real job titles stay underneath. Cite it as ["target"].
+- The profile: 3 to 5 sentences for THIS job, from facts in the sources.
+- The competencies: the job's skills that the sources show, grouped like the base CV.
+- Under each employer: the 4 to 8 points most relevant to this job. Reuse the best wording from the base or other CVs where it fits; otherwise write the point from Career Master facts in the CV's style.
+- Every line except blanks and the headline lists the lines it comes from in "sources" (e.g. ["B14"], ["M22", "C3-9"]). Every number, tool, name and result must appear in a cited line. Nothing else.
+- Follow the wording rules: never write a phrase listed under "avoid"; use "led" only for the projects listed under "led_only".
+- About two pages: 35 to 55 lines.`,
+  user: (payload: string) => `<material>\n${payload}\n</material>`,
 };

@@ -202,3 +202,28 @@ describe("re-check with notes uses the Career Master", async () => {
     expect(r.master?.[q.id]?.quote).toMatch(/optimization/i);
   });
 });
+
+describe("tailored CV", async () => {
+  const { runCheck, runTailor } = await import("../src/lib/pipeline");
+  const { getLlm } = await import("../src/lib/llm");
+  const { parseMaster, usableLines, rulesFromText } = await import("../src/lib/master");
+  const { unsupportedTerms, specificTerms } = await import("../src/lib/tailor");
+
+  it("finds specific terms and flags the ones not in your material", () => {
+    expect(specificTerms("Built RAG with FastAPI and Node.js for 8 markets.")).toEqual(expect.arrayContaining(["RAG", "FastAPI", "Node.js", "8"]));
+    expect(unsupportedTerms("Built RAG with FastAPI and Kubernetes for 12 markets.", ["RAG and LLM integration", "Python, FastAPI", "8 markets"])).toEqual(["Kubernetes", "12"]);
+    expect(unsupportedTerms("Built REST APIs.", ["REST API design"])).toEqual([]);
+  });
+
+  it("builds from the base CV, checks sources, and adds a Master-aware verdict to checks", async () => {
+    const llm = getLlm("mock");
+    const m = parseMaster(MASTER);
+    const cv = "Alex Example\nEngineer\nalex@example.com\nEXPERIENCE\nSenior Engineer  Jan 2023 – Present\nBuilt web apps with Ruby\nSupport Consultant  May 2011 – Sep 2012\nRoot-cause analysis\nEDUCATION\nMSc Informatics\nLANGUAGES\nEnglish";
+    const check = await runCheck(llm, cv, "Engineer\n- Multi-objective optimization\n- Python", { master: usableLines(m) });
+    expect(check.master_rule_verdict).toBeDefined();
+    const t = await runTailor(llm, check, { name: "Base", text: cv }, [], usableLines(m), rulesFromText(m));
+    expect(t.text.split("\n")[1]).toBe("Target role | Tailored");
+    expect(t.text).toContain("Senior Engineer  Jan 2023 – Present");
+    expect(t.issues.filter((x) => /missing or was changed/.test(x.problem))).toEqual([]);
+  });
+});

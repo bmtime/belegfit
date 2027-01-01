@@ -53,6 +53,7 @@ export const Draft = z.object({
     z.object({
       text: z.string(),
       cv_lines: z.array(z.number().int()),
+      master_lines: z.array(z.number().int()).optional().default([]),
       targets: z.string(),
     }),
   ),
@@ -77,6 +78,8 @@ export type CheckResult = {
   prompt_version: string;
   /** Per requirement id: what your Career Master covers that the chosen CV doesn't. */
   master_hints?: Record<string, MasterHint>;
+  /** The simple rule's verdict if everything in your Master counted, not just this CV. */
+  master_rule_verdict?: VerdictValue;
 };
 
 export type Lint = { kind: "avoid" | "led"; match: string; reason: string; instead?: string; excerpt: string; where: string };
@@ -99,6 +102,7 @@ export const Interview = z.object({
       why: z.string(),
       answer_outline: z.array(z.string()),
       cv_lines: z.array(z.number().int()),
+      master_lines: z.array(z.number().int()).optional().default([]),
     }),
   ),
   weak_spots: z.array(z.object({ topic: z.string(), how_to_answer: z.string() })),
@@ -126,6 +130,8 @@ export type CvComparison = {
     counts: { matched: number; partial: number; missing: number; downgraded: number };
     must_missing: string[];
   }[];
+  /** Requirements none of your CVs covers fully but your Career Master does (grounded). */
+  master_covers?: { req_id: string; requirement: string; type: "must" | "nice"; quote: string; item: string }[];
   error?: string;
 };
 
@@ -169,3 +175,11 @@ export const DocRolesZ = z.object({
 });
 
 export type MasterHint = { status: "matched" | "partial"; quote: string; line: number; item: string; note: string };
+
+export const TailorZ = z.object({
+  name: z.string().default("Tailored CV"),
+  lines: z.array(z.object({ text: z.string(), sources: z.array(z.string()).default([]) })).min(10),
+});
+
+export type TailorIssue = { line: number; text: string; problem: string };
+export type TailorResult = { name: string; text: string; issues: TailorIssue[]; base_cv: string; model: string; ms: number };

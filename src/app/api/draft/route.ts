@@ -3,7 +3,7 @@ import { loadCv } from "@/lib/cvs";
 import { llmFor } from "@/lib/llm";
 import { runDraft } from "@/lib/pipeline";
 import { lintDraft } from "@/lib/lint";
-import { loadMaster } from "@/lib/master-db";
+import { loadMaster, loadMasterLines } from "@/lib/master-db";
 import type { CheckResult } from "@/lib/schemas";
 import { saveRun } from "@/lib/runs";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     if (!cvRow) throw new HttpError(400, "Add your CV first.");
 
     const llm = llmFor(req);
-    const drafted = await runDraft(llm, cvRow.text, job.check_result as CheckResult, language);
+    const drafted = await runDraft(llm, cvRow.text, job.check_result as CheckResult, language, await loadMasterLines(db));
     const master = await loadMaster(db).catch(() => null);
     const result = master ? { ...drafted, lint: lintDraft(drafted, master.data.rules) } : drafted;
     const { data, error } = await db.from("jobs").update({ draft_result: result }).eq("id", jobId).select().single();

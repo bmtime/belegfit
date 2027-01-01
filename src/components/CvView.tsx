@@ -9,6 +9,7 @@ import { track } from "./tasks";
 import { CvPreview } from "./CvPreview";
 import { MasterPanel } from "./MasterPanel";
 import { lintText, shortNames, type WordingRules } from "@/lib/master";
+import { unsupportedTerms } from "@/lib/tailor";
 import type { MasterRow } from "@/lib/master-db";
 import { parseFile } from "./api";
 
@@ -188,6 +189,7 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
           )
         }
         rules={master?.data.rules ?? null}
+        sources={/tailored/i.test(cv?.name ?? "") ? [master?.text ?? "", ...cvs.filter((c) => c.id !== cv?.id).map((c) => c.text)] : null}
       />
       </>
       )}
@@ -231,6 +233,7 @@ function CvEditor({
   onSave,
   extra,
   rules,
+  sources,
 }: {
   initialName: string;
   initialText: string;
@@ -239,6 +242,7 @@ function CvEditor({
   onSave: (f: { name: string; text: string }) => Promise<void>;
   extra?: React.ReactNode;
   rules?: WordingRules | null;
+  sources?: string[] | null;
 }) {
   const [name, setName] = useState(initialName);
   const [text, setText] = useState(initialText);
@@ -372,6 +376,7 @@ function CvEditor({
         {toggle}
         {unsaved && <div className="panel-warn small">You have changes that aren&apos;t saved yet. Switch to Edit to save them.</div>}
         <WordingCheck text={text} rules={rules ?? null} />
+        {sources && <SourceCheck text={text} sources={sources} />}
         <CvPreview text={text} cvName={name} showLines={showLines} />
         <div className="btns" style={{ alignItems: "center" }}>
           {extra}
@@ -492,5 +497,16 @@ function WordingCheck({ text, rules }: { text: string; rules: WordingRules | nul
         ))}
       </ul>
     </details>
+  );
+}
+
+/** For tailored CVs: specific terms that appear in none of your own material. */
+function SourceCheck({ text, sources }: { text: string; sources: string[] }) {
+  const missing = unsupportedTerms(text, sources);
+  if (!missing.length) return <div className="muted small">Source check: every number, tool and name here is in your Career Master or your other CVs.</div>;
+  return (
+    <div className="panel-warn small">
+      <b>Source check:</b> not found in your Career Master or other CVs: {missing.join(", ")}. Check these before you send this CV.
+    </div>
   );
 }

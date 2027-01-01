@@ -25,6 +25,11 @@ export function mockRespond(call: LlmCall): string {
       return JSON.stringify(rulesFromText(parseMaster(between(call.user, "notes"))));
     case "doc-roles":
       return JSON.stringify(mockRoles(between(call.user, "cv")));
+    case "tailor": {
+      const m = JSON.parse(between(call.user, "material") || "{}") as { base_cv?: string };
+      const lines = (m.base_cv ?? "").split("\n").map((l) => l.match(/^\[(B\d+)\]\s?(.*)$/)).filter((x): x is RegExpMatchArray => !!x);
+      return JSON.stringify({ name: "Tailored CV", lines: lines.map((x, i) => (i === 1 ? { text: "Target role | Tailored", sources: ["target"] } : { text: x[2], sources: [x[1]] })) });
+    }
     case "factcheck":
       return JSON.stringify({ unsupported: [] });
     default:

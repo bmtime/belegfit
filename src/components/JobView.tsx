@@ -7,9 +7,9 @@ import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
 import { MIGRATION_HINT } from "@/lib/runs";
-import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback } from "@/lib/schemas";
+import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback, TailorResult } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
-import { addDays, callApi, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
+import { addDays, callApi, callJson, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 import { track, useRunning } from "./tasks";
 
 const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
@@ -150,6 +150,15 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             <div className="muted small">
               Confidence {Math.round(r.verdict.confidence * 100)}% · simple rule says <b>{r.rule_verdict}</b>
             </div>
+            {r.master_rule_verdict && r.master_rule_verdict !== r.rule_verdict && (
+              <div className="master-hint small">
+                <b>With your Career Master: {r.master_rule_verdict}</b>
+                <span>
+                  Counting what your Master shows, the simple rule says <b>{r.master_rule_verdict}</b> instead of {r.rule_verdict}. This CV doesn&apos;t
+                  show it all: a tailored CV would (see &ldquo;Which CV fits best?&rdquo;).
+                </span>
+              </div>
+            )}
             {(
               [
                 ["Matched", r.counts.matched, "var(--accent)"],
@@ -837,6 +846,7 @@ function CompareCvs({ job, busy, disabled, onCompare, onUse }: { job: Job; busy:
           </div>
         </>
       )}
+      <Tailor job={job} cvs={cvs} quickTop={quick[0] ? quick[0].covered / Math.max(1, quick[0].total) : 1} disabled={disabled} onUse={onUse} />
     </div>
   );
 }
@@ -937,8 +947,14 @@ function Drafts({ job, busy, disabled, onDraft }: { job: Job; busy: boolean; dis
               <li key={i}>
                 {b.text}
                 <div className="muted small">
-                  From line {b.cv_lines.join(", ") || "?"} · for &ldquo;{b.targets}&rdquo;
+                  {b.cv_lines.length > 0 && <>From CV line {b.cv_lines.join(", ")} · </>}
+                  for &ldquo;{b.targets}&rdquo;
                 </div>
+                {(b.master_lines?.length ?? 0) > 0 && (
+                  <div className="small" style={{ color: "#3f7a3f" }}>
+                    Uses facts from your Career Master{b.cv_lines.length ? "" : " only"}: add this point to the CV you send.
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -1022,6 +1038,96 @@ function LintPanel({ lint }: { lint?: Lint[] }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function Tailor({ job, cvs, quickTop, disabled, onUse }: { job: Job; cvs: CvLite[] | null; quickTop: number; disabled: boolean; onUse: (cvId: string) => void }) {
+  const running = useRunning(job.id, "tailor");
+  const [base, setBase] = useState<string>("");
+  const [res, setRes] = useState<{ cv: { id: string; name: string }; result: TailorResult } | null>(null);
+  const [error, setError] = useState("");
+  const covers = job.cv_compare?.master_covers ?? [];
+  const bestVerdict = job.cv_compare?.results.map((x) => x.verdict).sort((a, b) => ({ apply: 0, stretch: 1, skip: 2 })[a] - ({ apply: 0, stretch: 1, skip: 2 })[b])[0];
+  const weak = covers.length > 0 || (bestVerdict ? bestVerdict !== "apply" : quickTop < 0.6 || job.agent_verdict !== "apply");
+
+  async function make() {
+    setError("");
+    setRes(null);
+    try {
+      const r = await track(
+        "Tailored CV",
+        callJson<{ cv: { id: string; name: string }; result: TailorResult }>("/api/tailor", { jobId: job.id, baseCvId: base || undefined }),
+        { detail: job.title ?? undefined, jobId: job.id, kind: "tailor" },
+      );
+      setRes(r);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <div className={weak ? "tailor weak" : "tailor"}>
+      <b>{weak ? "None of your CVs tells this job's story well" : "A CV made for this job"}</b>
+      {covers.length > 0 ? (
+        <div className="small">
+          Your Career Master covers {covers.length} requirement{covers.length > 1 ? "s" : ""} that none of your CVs does:{" "}
+          {covers.slice(0, 3).map((c) => c.requirement).join("; ")}
+          {covers.length > 3 ? ` (+${covers.length - 3})` : ""}.
+        </div>
+      ) : (
+        <div className="small muted">
+          Builds a new CV for this job from your Career Master and the best lines of all your CVs, in the layout of the CV you pick. Useful when
+          the job&apos;s title or focus differs from your role CVs.
+        </div>
+      )}
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <select value={base} onChange={(e) => setBase(e.target.value)} aria-label="Layout from" style={{ width: "auto" }}>
+          <option value="">Layout: {job.cv_name ?? "closest CV"}</option>
+          {(cvs ?? []).map((c) => (
+            <option key={c.id} value={c.id}>
+              Layout: {c.name}
+            </option>
+          ))}
+        </select>
+        <button className={weak ? "btn primary" : "btn"} disabled={disabled || !!running} onClick={make}>
+          {running ? "Writing… about a minute" : "Create a tailored CV"}
+        </button>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {res && (
+        <div className="card" style={{ margin: 0 }}>
+          <div>
+            Saved as <b>{res.cv.name}</b> in My CV, not as your default.
+          </div>
+          {res.result.issues.length === 0 ? (
+            <div className="small" style={{ color: "#3f7a3f" }}>
+              Every line cites your own material, every specific term is in your Master or CVs, and your wording rules hold. Read it through anyway.
+            </div>
+          ) : (
+            <details className="panel-warn" open>
+              <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+                {res.result.issues.length} thing{res.result.issues.length > 1 ? "s" : ""} to check before you use it
+              </summary>
+              <ul className="tight small">
+                {res.result.issues.map((x, i) => (
+                  <li key={i}>
+                    {x.line ? `Line ${x.line}: ` : ""}&ldquo;{x.text.slice(0, 120)}&rdquo;. {x.problem}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="btns">
+            <button className="btn primary" disabled={disabled} onClick={() => onUse(res.cv.id)}>
+              Re-run this job with it
+            </button>
+            <a className="btn" href="?tab=cv">
+              Open in My CV
+            </a>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

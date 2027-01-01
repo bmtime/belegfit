@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { loadAllCvs } from "@/lib/cvs";
 import { llmFor } from "@/lib/llm";
-import { runCheck } from "@/lib/pipeline";
+import { matchMaster, runCheck } from "@/lib/pipeline";
+import { loadMasterLines } from "@/lib/master-db";
 import { friendlyDbError, MIGRATION_HINT } from "@/lib/runs";
 import type { CheckResult, CvComparison } from "@/lib/schemas";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
@@ -33,14 +34,16 @@ export async function POST(req: Request) {
     const llm = llmFor(req);
     const out: CvComparison = { at: new Date().toISOString(), model: llm.name, results: [] };
     const started = Date.now();
+    const coveredByAny = new Set<string>();
     for (const cv of cvs) {
-      if (Date.now() - started > 45_000) {
+      if (Date.now() - started > 230_000) {
         out.error = "Stopped early to stay within the time limit. Compare again for the rest.";
         break;
       }
       try {
         const r = await runCheck(llm, cv.text, "", { extract: check.extract });
         const status = new Map(r.matches.map((m) => [m.req_id, m.status]));
+        r.matches.filter((m) => m.status === "matched").forEach((m) => coveredByAny.add(m.req_id));
         out.results.push({
           cv_id: cv.id!,
           cv_name: cv.name,
@@ -54,6 +57,20 @@ export async function POST(req: Request) {
         // Usually a rate limit on the free Gemini tier: keep what we have.
         out.error = `${cv.name}: ${(e as Error).message}`;
         break;
+      }
+    }
+
+    // What your Career Master covers that none of your CVs does: the case for a tailored CV.
+    const master = await loadMasterLines(db);
+    const uncovered = check.extract.requirements.filter((q) => !coveredByAny.has(q.id));
+    if (master?.length && uncovered.length && out.results.length) {
+      try {
+        const mm = await matchMaster(llm, uncovered, master);
+        out.master_covers = uncovered
+          .filter((q) => mm.hints[q.id]?.status === "matched")
+          .map((q) => ({ req_id: q.id, requirement: q.text, type: q.type, quote: mm.hints[q.id].quote, item: mm.hints[q.id].item }));
+      } catch {
+        /* keep the comparison even if this extra step fails */
       }
     }
 

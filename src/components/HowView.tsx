@@ -49,6 +49,7 @@ const TOC: [string, string][] = [
   ["cvs", "Reading your CVs"],
   ["master", "Career Master"],
   ["which-cv", "Which CV to use"],
+  ["tailored", "A tailored CV"],
   ["evals", "Evals: how far to trust it"],
   ["data", "Your data"],
 ];
@@ -199,7 +200,8 @@ export function HowView() {
             If you have a Career Master, code checks the bullets, the letter and interview answers against its rules: phrases not to write (whole words
             only), and &ldquo;led&rdquo; only in sentences mentioning the projects you allowed.
           </li>
-          <li>Interview prep builds questions, answer outlines from your CV lines, the gaps they&apos;ll probe, and questions to ask them.</li>
+          <li>Drafts and interview prep also get your Career Master&apos;s usable lines. A bullet built from Master facts is marked, so you add that point to the CV you send; the fact check accepts the Master as support.</li>
+          <li>Interview prep builds questions, answer outlines from your CV and Master lines, the gaps they&apos;ll probe, and questions to ask them.</li>
         </ul>
       </Section>
 
@@ -284,6 +286,38 @@ export function HowView() {
             verdict and matches.
           </li>
           <li>A good habit: pick the CV built for that kind of role, and compare when it disagrees with the estimate.</li>
+        </ul>
+      </Section>
+
+      <Section
+        id="tailored"
+        title="A tailored CV"
+        intro="When none of your CVs tells a job's story, Belegfit builds one for that job from your Career Master and the best lines of all your CVs, then checks every claim against where it came from."
+        steps={[
+          { label: "Closest CV's layout", who: "code", sub: "or the one you pick" },
+          { label: "Write the CV", who: "ai", sub: "every line cites its sources" },
+          { label: "Source check", who: "code", sub: "terms must be in your material" },
+          { label: "Wording rules", who: "code" },
+          { label: "Review and use", who: "you", sub: "saved as a new CV" },
+        ]}
+      >
+        <ul>
+          <li>
+            <b>When it&apos;s suggested:</b> after Compare my CVs, if your Master covers requirements none of your CVs does, or if no CV reaches
+            &ldquo;apply&rdquo;. The report also shows &ldquo;With your Career Master&rdquo; when counting the Master would change the simple rule&apos;s verdict.
+          </li>
+          <li>
+            <b>What the AI may do:</b> copy your name, contact line, headings, employers, job titles with dates and education exactly; write a headline
+            that targets the job title (a label, like your &ldquo;Technical Product Owner&rdquo; header); write the profile and points from your own
+            facts. Every line must cite the lines it comes from: base CV, another CV, or the Master (only usable lines: no Careful notes, no unconfirmed
+            CONFIRM points).
+          </li>
+          <li>
+            <b>What code checks:</b> cited lines exist; every number, tool, name and acronym appears as a whole word in your Master or CVs; no dated line
+            from your CV is missing or changed; your wording rules hold. Anything that fails is listed, and the same source check shows on the CV in
+            My CV.
+          </li>
+          <li>It&apos;s saved as a new CV (not your default) so you can edit it, then re-run the job with it.</li>
         </ul>
       </Section>
 
