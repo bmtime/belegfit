@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cleanAdText } from "@/lib/extract-ad";
+import { quickFit, type CvLite } from "@/lib/cv-fit";
+import { supabase } from "@/lib/supabase-client";
 import { excerpt, layoutSpans, locateInAd, type AdSpan } from "@/lib/ad-locate";
 import type { VerdictValue } from "@/lib/schemas";
 import { reqKey } from "@/lib/grounding";
@@ -717,6 +719,16 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
 
 function CompareCvs({ job, busy, disabled, onCompare, onUse }: { job: Job; busy: boolean; disabled: boolean; onCompare: () => void; onUse: (cvId: string) => void }) {
   const c = job.cv_compare;
+  const [cvs, setCvs] = useState<CvLite[] | null>(null);
+  useEffect(() => {
+    supabase()
+      .from("cvs")
+      .select("id, name, text")
+      .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((x) => x.text.trim())));
+  }, []);
+  const reqs = job.check_result?.extract.requirements ?? [];
+  const quick = (cvs ?? []).map((cv) => ({ cv, ...quickFit(reqs, cv.text) })).sort((a, b) => b.score - a.score);
+  const gone = !!job.cv_name && cvs !== null && !cvs.some((x) => x.id === job.cv_id);
   const rank = { apply: 0, stretch: 1, skip: 2 } as const;
   const results = c ? [...c.results].sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.counts.matched - a.counts.matched) : [];
   return (
@@ -727,7 +739,40 @@ function CompareCvs({ job, busy, disabled, onCompare, onUse }: { job: Job; busy:
           {busy ? "Comparing… up to a minute" : c ? "Compare again" : "Compare my CVs"}
         </button>
       </div>
-      {!c && <p className="muted" style={{ margin: 0 }}>Checks this job against each of your CVs, on the same requirements. Two AI calls per CV.</p>}
+      {gone && (
+        <div className="panel-warn small">
+          This report used <b>{job.cv_name}</b>, which has since been deleted. Re-run it with one of your current CVs below.
+        </div>
+      )}
+      {quick.length > 1 && (
+        <div>
+          <div className="small">
+            <b>Quick estimate</b> <span className="muted">· how many of the {reqs.length} requirements each CV mentions, by keywords. No AI, so treat it as a hint.</span>
+          </div>
+          <div className="quick-fit">
+            {quick.map((q, i) => (
+              <div key={q.cv.id} className="row" style={{ alignItems: "center", gap: 10 }}>
+                <span style={{ width: 190, fontWeight: i === 0 ? 600 : 400 }}>
+                  {q.cv.name}
+                  {q.cv.id === job.cv_id && <span className="muted small"> · used</span>}
+                </span>
+                <div className="bar" style={{ flex: 1, maxWidth: 260 }}>
+                  <div style={{ width: `${Math.round(q.score * 100)}%`, background: i === 0 ? "var(--accent)" : "#b9c3d6" }} />
+                </div>
+                <span className="small muted" style={{ width: 44 }}>
+                  {q.covered}/{q.total}
+                </span>
+                {q.cv.id !== job.cv_id && (
+                  <button className="linkish small" disabled={disabled} onClick={() => onUse(q.cv.id)}>
+                    Re-run with this CV
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!c && <p className="muted small" style={{ margin: 0 }}>For a real answer, Compare my CVs checks this job against each CV on the same requirements. Two AI calls per CV.</p>}
       {c && (
         <>
           <div className="scroll">

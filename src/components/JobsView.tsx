@@ -1,5 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { suggestCv, type CvLite } from "@/lib/cv-fit";
+import { supabase } from "@/lib/supabase-client";
 import { STATUSES, type Job, type JobStatus } from "@/lib/types";
 import { fmtDate, fmtDay, today } from "./api";
 
@@ -7,6 +9,13 @@ const ORDER: JobStatus[] = ["saved", "applied", "interview", "offer", "rejected"
 
 export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
   const [filter, setFilter] = useState<JobStatus | "all">("all");
+  const [cvs, setCvs] = useState<CvLite[]>([]);
+  useEffect(() => {
+    supabase()
+      .from("cvs")
+      .select("id, name, text")
+      .then(({ data }) => setCvs(((data ?? []) as CvLite[]).filter((c) => c.text.trim())));
+  }, []);
   const t = today();
   const due = jobs
     .filter((j) => j.follow_up_at && j.follow_up_at <= t && (j.status === "applied" || j.status === "interview"))
@@ -65,12 +74,12 @@ export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) =
           <table className="t stack">
             <thead>
               <tr>
-                <th scope="col" style={{ width: "36%" }}>Role</th>
-                <th scope="col" style={{ width: "12%" }}>Agent</th>
+                <th scope="col" style={{ width: "32%" }}>Role</th>
+                <th scope="col" style={{ width: "18%" }}>Agent · CV used</th>
                 <th scope="col" style={{ width: "12%" }}>You</th>
                 <th scope="col" style={{ width: "14%" }}>Status</th>
-                <th scope="col" style={{ width: "13%" }}>Checked</th>
-                <th scope="col" style={{ width: "13%" }}>Follow up</th>
+                <th scope="col" style={{ width: "12%" }}>Checked</th>
+                <th scope="col" style={{ width: "12%" }}>Follow up</th>
               </tr>
             </thead>
             <tbody>
@@ -97,7 +106,10 @@ export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) =
                       )}
                     </div>
                   </th>
-                  <td data-l="Agent">{j.agent_verdict ? <span className={`chip ${j.agent_verdict}`}>{j.agent_verdict}</span> : "—"}</td>
+                  <td data-l="Agent">
+                    {j.agent_verdict ? <span className={`chip ${j.agent_verdict}`}>{j.agent_verdict}</span> : "—"}
+                    <CvUsed job={j} cvs={cvs} />
+                  </td>
                   <td data-l="You">{j.my_verdict ? <span className={`chip ${j.my_verdict}`}>{j.my_verdict}</span> : <span className="muted">not yet</span>}</td>
                   <td data-l="Status">
                     <span className="chip neutral">{j.status}</span>
@@ -117,5 +129,32 @@ export function JobsView({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) =
         </div>
       )}
     </>
+  );
+}
+
+function CvUsed({ job, cvs }: { job: Job; cvs: CvLite[] }) {
+  const gone = cvs.length > 0 && !cvs.some((c) => c.id === job.cv_id);
+  const tip = job.check_result && cvs.length ? suggestCv(job.check_result.extract.requirements, cvs, gone ? null : job.cv_id) : null;
+  return (
+    <div className="small" style={{ marginTop: 4 }}>
+      <div className="muted">
+        {job.cv_name ? (
+          <>
+            with {job.cv_name}
+            {gone && " (since deleted)"}
+          </>
+        ) : (
+          <>with your CV at the time{gone && " (since deleted)"}</>
+        )}
+      </div>
+      {tip && (
+        <div title={`Quick keyword estimate: ${tip.cv.name} mentions ${tip.covered} of ${tip.total} requirements${tip.usedCovered !== null ? `, the CV used ${tip.usedCovered}` : ""}. Open the job and use Compare my CVs for a real check.`}>
+          <span style={{ color: "var(--accent-ink)", fontWeight: 600 }}>{gone ? "Re-run with" : "Try"} {tip.cv.name}</span>{" "}
+          <span className="muted">
+            {tip.covered}/{tip.total}
+          </span>
+        </div>
+      )}
+    </div>
   );
 }

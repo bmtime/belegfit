@@ -165,3 +165,22 @@ describe("Career Master", () => {
     ]);
   });
 });
+
+describe("quick CV fit", async () => {
+  const { quickFit, suggestCv } = await import("../src/lib/cv-fit");
+  const reqs = [
+    { id: "r1", text: "Experience with multi-objective optimization", type: "must" as const, category: "skill" as const },
+    { id: "r2", text: "Stakeholder workshops", type: "nice" as const, category: "skill" as const },
+  ];
+  const a = { id: "a", name: "Optimizer CV", text: "Built multi-objective optimization models.\nRan stakeholder workshops." };
+  const b = { id: "b", name: "Other CV", text: "Built web apps in Python." };
+  it("scores CVs by the requirements they mention", () => {
+    expect(quickFit(reqs, a.text).covered).toBe(2);
+    expect(quickFit(reqs, b.text).covered).toBe(0);
+  });
+  it("suggests a clearly better CV, or the best one when the CV used was deleted", () => {
+    expect(suggestCv(reqs, [a, b], "b")?.cv.name).toBe("Optimizer CV");
+    expect(suggestCv(reqs, [a, b], "a")).toBeNull();
+    expect(suggestCv(reqs, [a, b], null)?.cv.name).toBe("Optimizer CV");
+  });
+});
