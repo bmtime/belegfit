@@ -90,7 +90,7 @@ export function HowView() {
         title="Checking a job"
         intro="An ad and one of your CVs become a verdict in a few steps. The AI reads, matches and judges; code throws out any evidence it can't find in your CV, and gives its own simple verdict to compare with."
         steps={[
-          { label: "Read the ad", who: "ai", sub: "list each requirement: must or nice" },
+          { label: "Read the ad", who: "ai", sub: "list each item: must, nice or duty" },
           { label: "Match with your CV", who: "ai", sub: "quote the CV line for each" },
           { label: "Grounding check", who: "code", sub: "is the quote really in the CV?" },
           { label: "Rule verdict", who: "code", sub: "from the must-haves" },
@@ -101,8 +101,9 @@ export function HowView() {
       >
         <ol>
           <li>
-            <b>Read the ad.</b> The AI lists every distinct requirement, in English, marks it <i>must</i> or <i>nice</i> (nice only when the ad says
-            &ldquo;a plus&rdquo;, &ldquo;advantage&rdquo; and so on), gives language requirements a CEFR level (fluent ≈ C1), and copies the
+            <b>Read the ad.</b> The AI lists every distinct requirement, in English, marks it <i>must</i>, <i>nice</i> (only when the ad says
+            &ldquo;a plus&rdquo;, &ldquo;advantage&rdquo; and so on) or <i>duty</i> (a task of the job, like &ldquo;own the roadmap&rdquo;; duties are
+            shown and matched, but don&apos;t count in the fit bar or the verdict), gives language requirements a CEFR level (fluent ≈ C1), and copies the
             ad&apos;s own words for each one.
           </li>
           <li>

@@ -3,7 +3,7 @@ import { z } from "zod";
 export const Requirement = z.object({
   id: z.string(),
   text: z.string(),
-  type: z.enum(["must", "nice"]),
+  type: z.enum(["must", "nice", "duty"]),
   category: z.enum(["experience", "skill", "language", "domain", "education", "other"]),
   level: z.string().nullable().optional(),
   /** The ad's own words for this requirement, copied as written. Older checks don't have it. */
@@ -131,7 +131,7 @@ export type CvComparison = {
     must_missing: string[];
   }[];
   /** Requirements none of your CVs covers fully but your Career Master does (grounded). */
-  master_covers?: { req_id: string; requirement: string; type: "must" | "nice"; quote: string; item: string }[];
+  master_covers?: { req_id: string; requirement: string; type: "must" | "nice" | "duty"; quote: string; item: string }[];
   error?: string;
 };
 

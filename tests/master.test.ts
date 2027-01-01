@@ -273,3 +273,16 @@ describe("planning re-checks", () => {
     expect(p.reasons).toEqual(["made without your Career Master"]);
   });
 });
+
+import { ruleVerdict } from "../src/lib/grounding";
+describe("duties", () => {
+  it("don't decide the rule verdict", () => {
+    const reqs = [
+      { id: "r1", text: "Backlog management in Jira", type: "must" as const, category: "skill" as const, level: null, source: "" },
+      { id: "r2", text: "Support budget planning", type: "duty" as const, category: "other" as const, level: null, source: "" },
+      { id: "r3", text: "Manage risks and dependencies", type: "duty" as const, category: "other" as const, level: null, source: "" },
+    ];
+    const m = (id: string, status: "matched" | "missing") => ({ req_id: id, status, cv_lines: [], quote: "", note: "", downgraded: false }) as never;
+    expect(ruleVerdict(reqs as never, [m("r1", "matched"), m("r2", "missing"), m("r3", "missing")])).toBe("apply");
+  });
+});

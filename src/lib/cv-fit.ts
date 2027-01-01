@@ -29,7 +29,7 @@ export function quickFit(reqs: Requirement[], cvText: string): { score: number; 
   for (const r of reqs) {
     const ws = [...new Set(words(r.text))];
     if (!ws.length) continue;
-    const weight = r.type === "must" ? 2 : 1;
+    const weight = r.type === "must" ? 2 : r.type === "duty" ? 0.5 : 1;
     const frac = ws.filter(hit).length / ws.length;
     max += weight;
     got += weight * Math.min(1, frac * 2) * 0.5 + (frac >= 0.5 ? weight * 0.5 : 0);

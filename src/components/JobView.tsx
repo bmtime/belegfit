@@ -82,7 +82,8 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   }
 
   if (!r) return <div className="error">This job has no fit report yet.</div>;
-  const reqs = r.extract.requirements;
+  // Duties (what the job involves) go after what you need to bring.
+  const reqs = [...r.extract.requirements].sort((a, b) => Number(a.type === "duty") - Number(b.type === "duty"));
   const byId = new Map(r.matches.map((m) => [m.req_id, m]));
   const n = Math.max(reqs.length, 1);
   const canNote = "feedback" in job;
@@ -249,7 +250,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                           )}
                         </div>
                       </th>
-                      <td data-l="Type">{q.type === "must" ? "Must" : "Nice"}</td>
+                      <td data-l="Type">{q.type === "must" ? "Must" : q.type === "duty" ? <span className="muted" title="A task of the job, not a requirement. It doesn\u2019t decide the verdict.">Duty</span> : "Nice"}</td>
                       <td data-l="Status">
                         <StatusCell
                           agent={(m?.status ?? "missing") as MatchStatus}

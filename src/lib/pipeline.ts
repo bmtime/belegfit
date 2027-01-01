@@ -120,7 +120,8 @@ export async function runCheck(
     ...(master_rule_verdict ? { master_rule_verdict } : {}),
     verdict: ve.data,
     rule_verdict: rule,
-    counts: countMatches(matches),
+    // The fit bar counts what you need to bring; duties are shown but not counted.
+    counts: countMatches(matches.filter((m) => requirements.find((r) => r.id === m.req_id)?.type !== "duty")),
     trace,
     prompt_version: PROMPT_VERSION,
   };
