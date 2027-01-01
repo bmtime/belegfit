@@ -92,3 +92,13 @@ describe("several titles at one employer", () => {
     expect(g[0].roles?.[2].bullets).toEqual(["Built things"]);
   });
 });
+
+describe("a short heading after a job's points", () => {
+  it("starts its own block", () => {
+    const doc = toDoc(`Alex Example\n\nPROFESSIONAL EXPERIENCE\n\nOther Co\n\nDeveloper  2015 – 2016\n\nBuilt a new core backend agent and delivered features for users.\n\nEarlier Career\n\nSoftware engineering and support roles at two companies in Thailand.\n\nEDUCATION\n\nMSc Informatics, 2012–2015`);
+    const exp = doc.sections.find((s) => /experience/i.test(s.title))!;
+    expect(exp.entries.map((e) => e.title)).toEqual(["Other Co", "Earlier Career"]);
+    expect(exp.entries[0].bullets).toHaveLength(1);
+    expect(exp.entries[1].bullets[0]).toMatch(/^Software engineering/);
+  });
+});

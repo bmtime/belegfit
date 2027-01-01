@@ -106,6 +106,12 @@ export function structureCv(text: string): CvProfile {
       section.entries.push({ title: item, subtitle: null, dates: null, bullets: [] });
       continue;
     }
+    // "Earlier Career" after a job's points, followed by a sentence, is a block of its own, not another point.
+    const prev = section.entries[section.entries.length - 1];
+    if (prev && prev.bullets.length && !isBullet(l) && l.text.length <= 40 && !/[.,;:!?|]/.test(l.text) && l.text.trim().split(/\s+/).length <= 5 && /^[A-Z]/.test(l.text.trim()) && next && !isHeading(next) && next.text.length > 40) {
+      section.entries.push({ title: item, subtitle: null, dates: null, bullets: [] });
+      continue;
+    }
     const last = section.entries[section.entries.length - 1];
     if (last && last.dates && !last.subtitle && !isBullet(l) && l.text.length <= 70 && last.bullets.length === 0 && !/[.!?]$/.test(l.text)) {
       last.subtitle = item; // e.g. "Company, City" under "Title · dates"
