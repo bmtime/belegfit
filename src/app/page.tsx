@@ -10,6 +10,7 @@ import { EvalsView } from "@/components/EvalsView";
 import { HomeView } from "@/components/HomeView";
 import { JobsView } from "@/components/JobsView";
 import { HowView } from "@/components/HowView";
+import { ModelPicker } from "@/components/ModelPicker";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
 
@@ -163,6 +164,7 @@ export default function Home() {
               {label}
             </button>
           ))}
+          <ModelPicker />
           <button className="tab" onClick={() => supabase().auth.signOut()}>
             Sign out
           </button>

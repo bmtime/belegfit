@@ -173,5 +173,5 @@ CI runs all three on every push.
 ## Using Microsoft Foundry (Azure OpenAI)
 
 1. In Foundry, deploy a small model (Data Zone EU or Sweden Central) and note its deployment name.
-2. In Vercel → Settings → Environment Variables, add `LLM_PROVIDER=azure`, `AZURE_OPENAI_ENDPOINT` (the resource URL), `AZURE_OPENAI_API_KEY` (mark it Sensitive) and `AZURE_OPENAI_DEPLOYMENT`. Optional for reasoning models: `AZURE_REASONING_EFFORT=low`.
-3. Redeploy. Reports then show the model as `azure:<deployment>`, and Evals compares it with earlier Gemini runs.
+2. In Vercel → Settings → Environment Variables, add `LLM_PROVIDER=azure`, `AZURE_OPENAI_ENDPOINT` (the resource URL), `AZURE_OPENAI_API_KEY` (mark it Sensitive) and `AZURE_DEPLOYMENTS` (deployment names, comma-separated; the first is the default). Optional for reasoning models: `AZURE_REASONING_EFFORT=low`.
+3. Redeploy. The header then has a model picker listing every configured model (Azure deployments, Gemini, Ollama). Reports show the model that made them, and Evals compares models.

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { loadCv } from "@/lib/cvs";
-import { getLlm } from "@/lib/llm";
+import { llmFor } from "@/lib/llm";
 import { runInterview } from "@/lib/pipeline";
 import { lintInterview } from "@/lib/lint";
 import { loadMaster } from "@/lib/master-db";
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     });
     if (!cvRow) throw new HttpError(400, "Add your CV first.");
 
-    const llm = getLlm();
+    const llm = llmFor(req);
     const prepared = await runInterview(llm, cvRow.text, job.check_result as CheckResult);
     const master = await loadMaster(db).catch(() => null);
     const result = master ? { ...prepared, lint: lintInterview(prepared, master.data.rules) } : prepared;

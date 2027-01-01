@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getLlm } from "@/lib/llm";
+import { llmFor } from "@/lib/llm";
 import { runReassess } from "@/lib/pipeline";
 import { friendlyDbError, saveRun } from "@/lib/runs";
 import type { CheckResult, JobFeedback } from "@/lib/schemas";
@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     if (!job?.check_result) throw new HttpError(404, "Job not found, or not checked yet.");
     const feedback = (job.feedback ?? { rows: {} }) as JobFeedback;
 
-    const llm = getLlm();
+    const llm = llmFor(req);
     let result;
     try {
       result = await runReassess(llm, job.check_result as CheckResult, feedback);

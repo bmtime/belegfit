@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getLlm } from "@/lib/llm";
+import { llmFor } from "@/lib/llm";
 import { parseMaster, confirmList, type MasterData } from "@/lib/master";
 import { loadMaster } from "@/lib/master-db";
 import { runMasterRules } from "@/lib/pipeline";
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       throw new HttpError(400, "No projects or jobs found. Headings should be in capitals (e.g. EXPERIENCE) and projects numbered (1., 2., ...).");
     }
     const old = await loadMaster(db).catch(() => null);
-    const { rules, by } = await runMasterRules(getLlm(), master, text);
+    const { rules, by } = await runMasterRules(llmFor(req), master, text);
     const data: MasterData = { master, rules, rules_by: by, consistency: null };
     // Keep your earlier OKs for points that are still there.
     const stillThere = new Set(confirmList(master).map((c) => c.id));

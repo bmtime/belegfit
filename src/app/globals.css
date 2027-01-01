@@ -202,3 +202,6 @@ section.how { scroll-margin-top: 80px; }
   .flow-step { max-width: none; }
   .flow-arrow { transform: rotate(90deg); align-self: center; }
 }
+
+.model-picker { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; margin: 0 6px; }
+.model-picker select { width: auto; padding: 4px 8px; font-size: 13px; height: 30px; }

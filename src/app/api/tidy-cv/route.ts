@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { askJson, getLlm } from "@/lib/llm";
+import { askJson, llmFor } from "@/lib/llm";
 import { verifyTidyLines } from "@/lib/parse-cv";
 import { tidyCvPrompt } from "@/lib/prompts";
 import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     await userClient(req);
     const parsed = Body.safeParse(await req.json());
     if (!parsed.success) throw new HttpError(400, "The CV text is too short or too long.");
-    const llm = getLlm();
+    const llm = llmFor(req);
     const r = await askJson(llm, { task: "tidy-cv", system: tidyCvPrompt.system, user: tidyCvPrompt.user(parsed.data.text) }, Out);
     const { kept, dropped } = verifyTidyLines(parsed.data.text, r.data.lines);
     if (kept.length < 3) throw new HttpError(422, "The tidy-up didn't work on this CV. Keep the text as it is, or fix it by hand.");

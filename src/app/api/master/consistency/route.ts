@@ -1,5 +1,5 @@
 import { loadAllCvs } from "@/lib/cvs";
-import { getLlm } from "@/lib/llm";
+import { llmFor } from "@/lib/llm";
 import { compareRoles, compareSchools, type ConsistencyReport } from "@/lib/master";
 import { loadMaster } from "@/lib/master-db";
 import { runDocRoles } from "@/lib/pipeline";
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
     const cvs = await loadAllCvs(db);
     if (!cvs.length) throw new HttpError(400, "Add at least one CV first.");
 
-    const llm = getLlm();
+    const llm = llmFor(req);
     const report: ConsistencyReport = { at: new Date().toISOString(), model: llm.name, docs: [], issues: [] };
     // Three at a time, to stay inside free-tier rate limits.
     for (let i = 0; i < cvs.length; i += 3) {

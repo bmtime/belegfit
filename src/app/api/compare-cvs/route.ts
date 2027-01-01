@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { loadAllCvs } from "@/lib/cvs";
-import { getLlm } from "@/lib/llm";
+import { llmFor } from "@/lib/llm";
 import { runCheck } from "@/lib/pipeline";
 import { friendlyDbError, MIGRATION_HINT } from "@/lib/runs";
 import type { CheckResult, CvComparison } from "@/lib/schemas";
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     if (cvs.length < 2) throw new HttpError(400, "Add a second CV on the My CV tab to compare.");
 
     const check = job.check_result as CheckResult;
-    const llm = getLlm();
+    const llm = llmFor(req);
     const out: CvComparison = { at: new Date().toISOString(), model: llm.name, results: [] };
     const started = Date.now();
     for (const cv of cvs) {

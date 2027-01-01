@@ -127,13 +127,13 @@ export function azureBase(endpoint: string): string {
   return `${u}/openai/v1`;
 }
 
-function azure(): Llm {
+function azure(chosen?: string): Llm {
   const endpoint = process.env.AZURE_OPENAI_ENDPOINT;
   const key = process.env.AZURE_OPENAI_API_KEY;
-  const deployment = process.env.AZURE_OPENAI_DEPLOYMENT;
+  const deployment = chosen || azureDeployments()[0];
   if (!endpoint) throw new Error("AZURE_OPENAI_ENDPOINT is not set. Copy it from the model's page in Foundry.");
   if (!key) throw new Error("AZURE_OPENAI_API_KEY is not set.");
-  if (!deployment) throw new Error("AZURE_OPENAI_DEPLOYMENT is not set. Use the deployment name you chose in Foundry.");
+  if (!deployment) throw new Error("AZURE_DEPLOYMENTS is not set. List your deployment names from Foundry, e.g. gpt-6-luna,gpt-5.6-terra.");
   const base = azureBase(endpoint);
   const effort = process.env.AZURE_REASONING_EFFORT; // optional: minimal, low, medium, high
   return {
@@ -160,7 +160,7 @@ function azure(): Llm {
         throw new Error(`Azure rate limit reached${wait ? `; try again in ${wait} s` : ""}. Raise the deployment's tokens-per-minute in Foundry if this keeps happening.`);
       }
       if (res.status === 401 || res.status === 403) throw new Error("Azure refused the key. Check AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT belong to the same resource.");
-      if (res.status === 404) throw new Error(`Azure can't find a deployment called "${deployment}" at this endpoint. Check AZURE_OPENAI_DEPLOYMENT.`);
+      if (res.status === 404) throw new Error(`Azure can't find a deployment called "${deployment}" at this endpoint. Check the names in AZURE_DEPLOYMENTS.`);
       if (!res.ok) throw new Error(`Azure error ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const body = (await res.json()) as { choices?: { message?: { content?: string | null }; finish_reason?: string }[] };
       const c = body.choices?.[0];
@@ -176,6 +176,44 @@ function azure(): Llm {
 /** No model at all: a crude keyword matcher, for tests and for trying the app without keys. */
 function mock(): Llm {
   return { name: "mock", complete: async (call) => mockRespond(call) };
+}
+
+/** Azure deployments you can pick: AZURE_DEPLOYMENTS (comma-separated), else AZURE_OPENAI_DEPLOYMENT. The first is the default. */
+export function azureDeployments(): string[] {
+  const list = (process.env.AZURE_DEPLOYMENTS ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const one = process.env.AZURE_OPENAI_DEPLOYMENT?.trim();
+  return [...new Set([...(one ? [one] : []), ...list])];
+}
+
+export type ModelChoice = { id: string; label: string; isDefault: boolean };
+
+/** The models this server is set up for. Ids look like "azure:gpt-6-luna" or "gemini". */
+export function availableModels(): ModelChoice[] {
+  const def = process.env.LLM_PROVIDER ?? "gemini";
+  const out: { id: string; label: string }[] = [];
+  if (process.env.AZURE_OPENAI_ENDPOINT && process.env.AZURE_OPENAI_API_KEY) {
+    for (const d of azureDeployments()) out.push({ id: `azure:${d}`, label: `${d} (Azure)` });
+  }
+  if (process.env.GEMINI_API_KEY && process.env.GEMINI_MODEL) out.push({ id: "gemini", label: `${process.env.GEMINI_MODEL} (Gemini)` });
+  if (process.env.OLLAMA_MODEL) out.push({ id: "ollama", label: `${process.env.OLLAMA_MODEL} (Ollama)` });
+  if (def === "mock" || !out.length) out.push({ id: "mock", label: "Offline test model (no AI)" });
+  const defaultId = def === "azure" ? out.find((m) => m.id.startsWith("azure:"))?.id : out.find((m) => m.id === def)?.id;
+  return out.map((m) => ({ ...m, isDefault: m.id === (defaultId ?? out[0].id) }));
+}
+
+/**
+ * The model for one request: the one picked in the app (header x-belegfit-model) if this
+ * server offers it, otherwise the default. Unknown names are ignored, never passed on.
+ */
+export function llmFor(req: Request): Llm {
+  const asked = req.headers.get("x-belegfit-model")?.trim();
+  const models = availableModels();
+  const pick = models.find((m) => m.id === asked) ?? models.find((m) => m.isDefault) ?? models[0];
+  if (pick.id.startsWith("azure:")) return azure(pick.id.slice("azure:".length));
+  return getLlm(pick.id);
 }
 
 export function getLlm(provider = process.env.LLM_PROVIDER ?? "gemini"): Llm {

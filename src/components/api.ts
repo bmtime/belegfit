@@ -14,7 +14,7 @@ export async function callJson<T>(path: string, body: unknown): Promise<T> {
   if (!token) throw new Error("Not signed in.");
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...modelHeader() },
     body: JSON.stringify(body),
   });
   const json = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
@@ -84,4 +84,38 @@ export async function parseFile(f: File): Promise<{ text: string; format: string
   const json = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
   if (!res.ok) throw new Error(json.error ?? `Server error ${res.status}`);
   return json;
+}
+
+const MODEL_KEY = "belegfit-model";
+
+/** The model picked in the header, remembered in this browser. Empty means the server's default. */
+export function chosenModel(): string {
+  try {
+    return localStorage.getItem(MODEL_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setChosenModel(id: string) {
+  try {
+    if (id) localStorage.setItem(MODEL_KEY, id);
+    else localStorage.removeItem(MODEL_KEY);
+  } catch {
+    /* private mode: the choice lasts for this page only */
+  }
+}
+
+function modelHeader(): Record<string, string> {
+  const m = chosenModel();
+  return m ? { "x-belegfit-model": m } : {};
+}
+
+export type ModelChoice = { id: string; label: string; isDefault: boolean };
+
+export async function loadModels(): Promise<ModelChoice[]> {
+  const { data } = await supabase().auth.getSession();
+  const res = await fetch("/api/models", { headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` } });
+  if (!res.ok) return [];
+  return ((await res.json()) as { models: ModelChoice[] }).models;
 }

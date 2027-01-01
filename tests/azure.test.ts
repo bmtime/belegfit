@@ -46,3 +46,26 @@ describe("Azure provider", () => {
     await expect(getLlm("azure").complete({ task: "t", system: "s", user: "u" })).rejects.toThrow(/20 s/);
   });
 });
+
+describe("model picker", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("lists configured models, default first choice, and ignores unknown picks", async () => {
+    const { availableModels, llmFor } = await import("../src/lib/llm");
+    vi.stubEnv("LLM_PROVIDER", "azure");
+    vi.stubEnv("AZURE_OPENAI_ENDPOINT", "https://belegfit.services.ai.azure.com/openai/v1");
+    vi.stubEnv("AZURE_OPENAI_API_KEY", "k");
+    vi.stubEnv("AZURE_OPENAI_DEPLOYMENT", "");
+    vi.stubEnv("AZURE_DEPLOYMENTS", "gpt-6-luna, gpt-5.6-terra");
+    vi.stubEnv("GEMINI_API_KEY", "g");
+    vi.stubEnv("GEMINI_MODEL", "gemini-x");
+    const ms = availableModels();
+    expect(ms.map((m) => m.id)).toEqual(["azure:gpt-6-luna", "azure:gpt-5.6-terra", "gemini"]);
+    expect(ms.find((m) => m.isDefault)?.id).toBe("azure:gpt-6-luna");
+    const req = (h?: string) => new Request("http://x", { headers: h ? { "x-belegfit-model": h } : {} });
+    expect(llmFor(req()).name).toBe("azure:gpt-6-luna");
+    expect(llmFor(req("azure:gpt-5.6-terra")).name).toBe("azure:gpt-5.6-terra");
+    expect(llmFor(req("gemini")).name).toBe("gemini:gemini-x");
+    expect(llmFor(req("azure:something-else")).name).toBe("azure:gpt-6-luna");
+  });
+});
