@@ -10,6 +10,10 @@ The name comes from *Beleg*, German for proof or receipt: a fit you can back up.
 
 On My CV, the **Career Master** tab holds your private full inventory (never used as a CV). Upload it as .docx or PDF: headings in capitals, numbered projects, and lines starting "Your role:", "Best for:" and "Careful:". Lines with CONFIRM are held back until you tick them. Every fit check uses it as evidence next to your CVs (it's never sent as a CV), so Belegfit can tell you which lines to add to a CV; checks drafts, interview answers and CVs against your wording rules in code; and compares titles, dates and schools across your CVs. Needs `supabase/migrations/005_career_master.sql`.
 
+You can update it three ways: **Edit text**, **Replace with a new version** (upload), or from a job: a note you wrote on a requirement has **Add to Career Master**, where you pick the project it belongs under and word the point yourself (no AI; tick *Mark CONFIRM* to keep it out of use until you check it). Nothing is saved until you click.
+
+**Version history:** every saved change (upload, text edit, a note you added, a ticked CONFIRM point, edited wording rules, a restore) is kept as a numbered version with a note of what changed. The database does this in a trigger, so no change can skip it; the last 200 are kept. In Career Master → **Version history** you can compare any version with now, line by line, and restore it. Restoring is itself a new version, so nothing is lost. Needs `supabase/migrations/009_master_versions.sql`.
+
 ## LinkedIn profile
 
 On My CV, click **Import LinkedIn export (.zip)** and upload the file from LinkedIn (Settings → Data privacy → Download my data). It's read in the browser: only Profile, Positions, Education, Skills, Languages, Certifications, Projects and similar files are used; messages and connections are skipped and never uploaded.

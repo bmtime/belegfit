@@ -13,6 +13,7 @@ import { MIGRATION_HINT } from "@/lib/runs";
 import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback, TailorResult } from "@/lib/schemas";
 import { STATUSES, type Job, type Run } from "@/lib/types";
 import { AdjustPreview } from "./AdjustPreview";
+import { AddToMaster } from "./AddToMaster";
 import { addDays, callApi, callJson, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 import { enqueue, queueAvailable, retryTask, track, useLastDone, useRunning, useTasks } from "./tasks";
 
@@ -127,9 +128,17 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const peekReq = peek ? reqs.find((q) => q.id === peek.id) : undefined;
   const peekSpan = peek ? spans.get(peek.id) ?? null : null;
 
+  // After a note went into your Career Master, the job's notes carry where it went.
+  async function reloadJob() {
+    const { data } = await supabase().from("jobs").select("*").eq("id", job.id).single();
+    if (data) onChange(data as Job);
+  }
+
   async function saveNote(reqText: string, note: RowFeedback | null) {
     const rows = { ...feedback.rows };
-    if (note) rows[reqKey(reqText)] = note;
+    // Editing a note keeps the record that it went into your Career Master.
+    const before = rows[reqKey(reqText)];
+    if (note) rows[reqKey(reqText)] = before?.in_master ? { ...note, in_master: before.in_master } : note;
     else delete rows[reqKey(reqText)];
     const next: JobFeedback = { ...feedback, rows };
     try {
@@ -295,7 +304,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
               This report was made without your Career Master, so it only knows what this CV says. <b>Re-run check</b> to include the Master: it will show where the Master covers what the CV doesn&apos;t. An AI re-check with your notes also looks in the Master now.
             </div>
           )}
-          <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", { jobId: job.id })} />
+          <Reassessed job={job} busy={busy === "reassess"} onRetry={() => run("reassess", { jobId: job.id })} master={hasMaster ? reloadJob : null} />
           {!canNote && <div className="muted small">To add notes on requirements, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}</div>}
           <div className="scroll">
             <table className="t stack">
@@ -361,6 +370,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                             rechecking={busy === "reassess"}
                             disabled={!!busy}
                             onSave={(note) => saveNote(q.text, note)}
+                            master={hasMaster ? { jobId: job.id, onAdded: reloadJob } : null}
                           />
                         )}
                       </td>
@@ -706,6 +716,7 @@ function RowNote({
   rechecking,
   disabled,
   onSave,
+  master,
 }: {
   reqText: string;
   current: RowFeedback | null;
@@ -714,6 +725,8 @@ function RowNote({
   rechecking: boolean;
   disabled: boolean;
   onSave: (note: RowFeedback | null) => void;
+  /** Set when you have a Career Master: the note can be added to it. */
+  master: { jobId: string; onAdded: () => void } | null;
 }) {
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState(current?.comment ?? "");
@@ -808,14 +821,17 @@ function RowNote({
           </>
         ) : null}
       </div>
-      <button className="linkish small" disabled={disabled} onClick={() => setEditing(true)}>
-        Edit note
-      </button>
+      <div className="note-actions">
+        <button className="linkish small" disabled={disabled} onClick={() => setEditing(true)}>
+          Edit note
+        </button>
+        {master && current.comment && <AddToMaster jobId={master.jobId} reqKey={reqKey(reqText)} note={current} disabled={disabled} onAdded={master.onAdded} />}
+      </div>
     </div>
   );
 }
 
-function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: () => void }) {
+function Reassessed({ job, busy, onRetry, master }: { job: Job; busy: boolean; onRetry: () => void; master: (() => void) | null }) {
   const fb = job.feedback;
   const r = fb?.reassessed;
   const notes = Object.values(fb?.rows ?? {});
@@ -863,8 +879,18 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
         <div className="small" style={{ borderTop: "1px solid var(--line2)", paddingTop: 10 }}>
           <b>Worth adding to your CV:</b> employers can&apos;t see your notes, only your CV. Consider a line covering:
           <ul className="tight" style={{ marginTop: 4 }}>
-            {toAdd.map((n) => <li key={n.req_text}>{n.comment}</li>)}
+            {toAdd.map((n) => (
+              <li key={n.req_text}>
+                {n.comment}
+                {master && (
+                  <div>
+                    <AddToMaster jobId={job.id} reqKey={reqKey(n.req_text)} note={n} onAdded={master} />
+                  </div>
+                )}
+              </li>
+            ))}
           </ul>
+          {master && <div className="muted">Adding a note to your Career Master lets every future check use it, for any job.</div>}
         </div>
       )}
       <div className="muted small">The agent&apos;s first verdict stays as it was, so Evals still measures it fairly.</div>

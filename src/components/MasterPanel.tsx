@@ -1,5 +1,6 @@
 "use client";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { diffLines, hunks } from "@/lib/line-diff";
 import { confirmList, type ConsistencyReport, type MasterItem, type WordingRules } from "@/lib/master";
 import type { MasterRow } from "@/lib/master-db";
 import { MIGRATION_HINT } from "@/lib/runs";
@@ -21,7 +22,7 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
     setNote("");
     try {
       const p = await parseFile(f);
-      await track("Reading your Career Master", callJson("/api/master/import", { text: p.text }));
+      await track("Reading your Career Master", callJson("/api/master/import", { text: p.text, reason: `Uploaded a new version (${f.name})` }));
       await onChange();
       setNote("Read your Career Master. Check the points waiting for your OK and the wording rules below.");
     } catch (e) {
@@ -37,7 +38,7 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
     setError("");
     setNote("");
     try {
-      await track("Reading your Career Master", callJson("/api/master/import", { text: draft }));
+      await track("Reading your Career Master", callJson("/api/master/import", { text: draft, reason: "Edited the text" }));
       await onChange();
       setEditing(false);
       setNote("Saved and read again. Points marked CONFIRM that you had ticked stay ticked.");
@@ -48,11 +49,11 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
     }
   }
 
-  async function save(patch: Partial<Pick<MasterRow, "confirmed" | "data">>) {
+  async function save(patch: Partial<Pick<MasterRow, "confirmed" | "data">>, reason: string) {
     if (!row) return;
     setBusy("save");
     setError("");
-    const { error } = await supabase().from("career_master").update({ ...patch, updated_at: new Date().toISOString() }).eq("user_id", row.user_id);
+    const { error } = await supabase().from("career_master").update({ ...patch, updated_at: new Date().toISOString(), change_note: reason }).eq("user_id", row.user_id);
     if (error) setError(error.message);
     await onChange();
     setBusy("");
@@ -153,6 +154,8 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
         )}
       </div>
 
+      <MasterHistory row={row} onRestored={onChange} />
+
       {toConfirm.length > 0 && (
         <div className="card">
           <b>Waiting for your OK ({toConfirm.length - toConfirm.filter((c) => ok.has(c.id)).length} of {toConfirm.length})</b>
@@ -165,7 +168,12 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
                 type="checkbox"
                 checked={ok.has(c.id)}
                 disabled={!!busy}
-                onChange={(e) => save({ confirmed: e.target.checked ? [...row.confirmed, c.id] : row.confirmed.filter((x) => x !== c.id) })}
+                onChange={(e) =>
+                  save(
+                    { confirmed: e.target.checked ? [...row.confirmed, c.id] : row.confirmed.filter((x) => x !== c.id) },
+                    `${e.target.checked ? "Confirmed" : "Un-confirmed"}: ${c.text.slice(0, 80)}`,
+                  )
+                }
                 style={{ marginTop: 3, width: 16, height: 16, flex: "none" }}
               />
               <span className="small">
@@ -176,7 +184,7 @@ export function MasterPanel({ row, missingTable, onChange }: { row: MasterRow | 
         </div>
       )}
 
-      <RulesCard rules={rules} by={row.data.rules_by} busy={!!busy} onSave={(r) => save({ data: { ...row.data, rules: r, rules_by: "you" } })} />
+      <RulesCard rules={rules} by={row.data.rules_by} busy={!!busy} onSave={(r) => save({ data: { ...row.data, rules: r, rules_by: "you" } }, "Edited the wording rules")} />
 
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12 }}>
@@ -368,5 +376,142 @@ function Consistency({ report }: { report: ConsistencyReport }) {
       )}
       <div className="muted small">Some differences may be on purpose, such as leaving &ldquo;Intern&rdquo; off. You decide which side to correct.</div>
     </>
+  );
+}
+
+type Version = { id: string; version: number; change_note: string | null; created_at: string };
+
+/**
+ * Every saved change to your Master, newest first. Compare any version with the Master as it is
+ * now, or restore it: restoring is itself a new version, so nothing is lost.
+ */
+function MasterHistory({ row, onRestored }: { row: MasterRow; onRestored: () => Promise<void> }) {
+  const [versions, setVersions] = useState<Version[] | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [text, setText] = useState<Record<number, string>>({});
+  const [asking, setAsking] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase().from("career_master_versions").select("id, version, change_note, created_at").order("version", { ascending: false }).limit(200);
+    if (error) setVersions([]);
+    else setVersions((data ?? []) as Version[]);
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load, row.updated_at]);
+
+  async function compare(v: number) {
+    setError("");
+    if (open === v) return setOpen(null);
+    if (!(v in text)) {
+      const { data, error } = await supabase().from("career_master_versions").select("text").eq("version", v).single();
+      if (error) return setError(error.message);
+      setText((t) => ({ ...t, [v]: data.text as string }));
+    }
+    setOpen(v);
+  }
+
+  async function restore(v: number) {
+    setBusy(true);
+    setError("");
+    try {
+      const sb = supabase();
+      const { data, error } = await sb.from("career_master_versions").select("name, text, data, confirmed").eq("version", v).single();
+      if (error) throw new Error(error.message);
+      const { error: upErr } = await sb
+        .from("career_master")
+        .update({ name: data.name, text: data.text, data: data.data, confirmed: data.confirmed, updated_at: new Date().toISOString(), change_note: `Restored version ${v}` })
+        .eq("user_id", row.user_id);
+      if (upErr) throw new Error(upErr.message);
+      setAsking(null);
+      setOpen(null);
+      await onRestored();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!versions) return null;
+  if (!versions.length)
+    return (
+      <div className="card">
+        <b>Version history</b>
+        <span className="muted small">Needs database script 009 (supabase/migrations/009_master_versions.sql). Until then, changes aren&apos;t kept.</span>
+      </div>
+    );
+  const latest = versions[0]?.version;
+  return (
+    <details className="card history">
+      <summary>
+        <b>Version history</b> <span className="muted small">· {versions.length} version{versions.length === 1 ? "" : "s"}, every change is kept</span>
+      </summary>
+      {error && <div className="error">{error}</div>}
+      <ol className="history-list">
+        {versions.map((v) => {
+          const diff = open === v.version && text[v.version] !== undefined ? hunks(diffLines(text[v.version], row.text)) : null;
+          return (
+            <li key={v.id}>
+              <div className="history-row">
+                <span className="history-v">v{v.version}</span>
+                <span className="history-what">
+                  {v.change_note || "Changed"}
+                  <span className="muted small"> · {new Date(v.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                  {v.version === latest && <span className="chip-now">current</span>}
+                </span>
+                {v.version !== latest && (
+                  <span className="btns">
+                    <button className="btn sm" aria-expanded={open === v.version} onClick={() => compare(v.version)}>
+                      {open === v.version ? "Hide changes" : "Compare with now"}
+                    </button>
+                    <button className="btn sm" disabled={busy} onClick={() => setAsking(v.version)}>
+                      Restore
+                    </button>
+                  </span>
+                )}
+              </div>
+              {asking === v.version && (
+                <div className="panel-warn small history-ask">
+                  <span>
+                    Restore version {v.version}? Your Master, ticks and wording rules go back to how they were then. The current version stays in the history.
+                  </span>
+                  <span className="btns">
+                    <button className="btn sm primary" disabled={busy} onClick={() => restore(v.version)}>
+                      {busy ? "Restoring…" : `Restore version ${v.version}`}
+                    </button>
+                    <button className="btn sm" disabled={busy} onClick={() => setAsking(null)}>
+                      Cancel
+                    </button>
+                  </span>
+                </div>
+              )}
+              {diff && (
+                <div className="diff">
+                  <div className="muted small">
+                    From version {v.version} to now: {diff.added} line{diff.added === 1 ? "" : "s"} added, {diff.removed} removed
+                    {diff.hunks.length === 0 ? ". The text is the same (ticks or wording rules may differ)." : "."}
+                  </div>
+                  {diff.hunks.map((h, i) => (
+                    <div key={i} className="diff-hunk">
+                      {h.skippedBefore > 0 && <div className="diff-skip">… {h.skippedBefore} unchanged line{h.skippedBefore === 1 ? "" : "s"}</div>}
+                      {h.ops.map((o, j) => (
+                        <div key={j} className={`diff-line d-${o.type}`}>
+                          <span aria-hidden>{o.type === "add" ? "+" : o.type === "del" ? "−" : " "}</span>
+                          <span className="sr-only">{o.type === "add" ? "Added: " : o.type === "del" ? "Removed: " : ""}</span>
+                          {o.text || "\u00a0"}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
   );
 }

@@ -51,6 +51,72 @@ function isHeading(l: string): boolean {
 
 const DATES = /((?:[A-Z][a-z]{2,8}(?:\/[A-Z][a-z]{2,8})? )?(?:19|20)\d{2})\s*[-–]\s*((?:[A-Z][a-z]{2,8} )?(?:19|20)\d{2}|present|now|Present)/;
 
+/** A project or job line: "3. GenAI research assistant  2023 - 2024" or "RouteRank - Full Stack Developer  Sep 2015 - Sep 2016". */
+function itemHeader(l: string): { title: string; org: string; meta: string; dates: string } | null {
+  const numbered = l.match(/^(\d+)\.\s+(.*)$/);
+  // "RouteRank - Full Stack Developer  Sep 2015 - Sep 2016" (dates at the end; two spaces optional).
+  const endDates = l.match(new RegExp(`\\s+(${DATES.source})\\s*$`));
+  const dated = !numbered && (/\s{2,}/.test(l) || (endDates && /\s[-–]\s/.test(l.slice(0, endDates.index)))) && DATES.test(l) ? l : null;
+  if (!numbered && !dated) return null;
+  const head = numbered ? numbered[2] : l;
+  let [main, ...rest] = head.split(/\s{2,}/);
+  if (!rest.length && endDates && !numbered) {
+    main = head.slice(0, endDates.index);
+    rest = [endDates[1]];
+  }
+  const meta = rest.join("  ").trim();
+  let title = main.trim();
+  let org = "";
+  // "RouteRank - Full Stack Developer"
+  const dash = !numbered && title.match(/^(.+?)\s+[-–]\s+(.+)$/);
+  if (dash) {
+    org = dash[1];
+    title = dash[2];
+  }
+  const dm = meta.match(DATES);
+  return { title, org, meta, dates: dm ? dm[0] : "" };
+}
+
+const ITEM_SECTION = /project|role|experience|task/;
+
+/**
+ * Adds a point to one project or job in the Master's text, after its last point (before the next
+ * project or heading), so the layout stays readable for parseMaster. Null if the item isn't found.
+ */
+export function insertPoint(text: string, itemId: string, pointText: string): string | null {
+  const clean = pointText.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  const raw = text.split(/\r?\n/);
+  let inItems = false;
+  let start = -1;
+  let last = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const l = raw[i].trim();
+    if (!l) continue;
+    if (isHeading(l)) {
+      if (start >= 0) break;
+      inItems = ITEM_SECTION.test(l.toLowerCase()) && !/glance|employment|skill|education|wording|rules/.test(l.toLowerCase());
+      continue;
+    }
+    if (!inItems) continue;
+    const h = itemHeader(l);
+    if (h) {
+      if (start >= 0) break;
+      if (pointId(`${h.org} ${h.title}`) === itemId) start = last = i;
+      continue;
+    }
+    if (start >= 0) last = i;
+  }
+  if (start < 0) return null;
+  // Points sit before "Best for:" and "Careful:" lines when the item has them.
+  let at = last;
+  while (at > start && /^(Best for|Careful)\s*:/i.test(raw[at].trim())) at--;
+  const indent = raw[at].match(/^\s*/)?.[0] ?? "";
+  const bullet = raw[at].trim().match(/^([-•*–])\s+/)?.[1];
+  raw.splice(at + 1, 0, `${indent}${bullet ? `${bullet} ` : ""}${clean}`);
+  return raw.join("\n");
+}
+
 export function parseMaster(text: string): Master {
   const lines = text
     .split(/\r?\n/)
@@ -84,28 +150,9 @@ export function parseMaster(text: string): Master {
     } else if (/project|role|experience|task/.test(t)) {
       let cur: MasterItem | null = null;
       for (const l of s.lines) {
-        const numbered = l.match(/^(\d+)\.\s+(.*)$/);
-        // "RouteRank - Full Stack Developer  Sep 2015 - Sep 2016" (dates at the end; two spaces optional).
-        const endDates = l.match(new RegExp(`\\s+(${DATES.source})\\s*$`));
-        const dated = !numbered && (/\s{2,}/.test(l) || (endDates && /\s[-–]\s/.test(l.slice(0, endDates.index)))) && DATES.test(l) ? l : null;
-        if (numbered || dated) {
-          const head = numbered ? numbered[2] : l;
-          let [main, ...rest] = head.split(/\s{2,}/);
-          if (!rest.length && endDates && !numbered) {
-            main = head.slice(0, endDates.index);
-            rest = [endDates[1]];
-          }
-          const meta = rest.join("  ").trim();
-          let title = main.trim();
-          let org = "";
-          // "RouteRank - Full Stack Developer"
-          const dash = !numbered && title.match(/^(.+?)\s+[-–]\s+(.+)$/);
-          if (dash) {
-            org = dash[1];
-            title = dash[2];
-          }
-          const dm = meta.match(DATES);
-          cur = { id: pointId(`${org} ${title}`), section: s.title, title, org, dates: dm ? dm[0] : "", meta, role: null, points: [], bestFor: [], careful: [] };
+        const h = itemHeader(l);
+        if (h) {
+          cur = { id: pointId(`${h.org} ${h.title}`), section: s.title, title: h.title, org: h.org, dates: h.dates, meta: h.meta, role: null, points: [], bestFor: [], careful: [] };
           m.items.push(cur);
           continue;
         }

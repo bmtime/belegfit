@@ -68,6 +68,10 @@ const TOPICS: Topic[] = [
         <li>LinkedIn&apos;s PDF is read by its layout (position and font size); its data export (.zip) is read in your browser, skipping messages, connections and personal details.</li>
         <li>&ldquo;Tidy with AI&rdquo; may only reorder and rejoin lines: each returned line must appear in your original word for word.</li>
         <li>The Master is read by its headings in capitals, numbered projects, and lines starting &ldquo;Your role:&rdquo;, &ldquo;Best for:&rdquo; and &ldquo;Careful:&rdquo;. Your wording rules (phrases to avoid, where &ldquo;led&rdquo; is allowed) are proposed by AI from your notes and kept only if the phrase is really in the Master.</li>
+        <li>
+          A note you write on a job can go into your Master with <b>Add to Career Master</b>: you choose the project and the wording, no AI. Every change to
+          the Master is kept as a version you can compare and restore (My CV → Career Master → Version history).
+        </li>
       </ul>
     ),
   },

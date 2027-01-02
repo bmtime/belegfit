@@ -164,6 +164,8 @@ export type RowFeedback = {
   /** "ai": the AI re-checks with the note. "manual": your status is used as it is. */
   mode?: "ai" | "manual";
   at: string;
+  /** Set when you added this note to your Career Master: the point as saved, and where. */
+  in_master?: { text: string; item: string; at: string; version?: number } | null;
 };
 
 export type JobFeedback = {

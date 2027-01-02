@@ -9,7 +9,12 @@ import { errorResponse, HttpError, userClient } from "@/lib/supabase-server";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const Body = z.object({ text: z.string().min(200, "This looks too short for a Career Master.").max(200_000), name: z.string().max(80).optional() });
+const Body = z.object({
+  text: z.string().min(200, "This looks too short for a Career Master.").max(200_000),
+  name: z.string().max(80).optional(),
+  /** What changed, for the version history. */
+  reason: z.string().max(200).optional(),
+});
 
 /** Reads the Master (no AI), then proposes wording rules from its notes (AI, grounded in the text). */
 export async function POST(req: Request) {
@@ -17,7 +22,7 @@ export async function POST(req: Request) {
     const { db, user } = await userClient(req);
     const parsed = Body.safeParse(await req.json());
     if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? "Bad request.");
-    const { text, name } = parsed.data;
+    const { text, name, reason } = parsed.data;
 
     const master = parseMaster(text);
     if (!master.items.length && !master.employment.length) {
@@ -34,7 +39,7 @@ export async function POST(req: Request) {
 
     const { data: row, error } = await db
       .from("career_master")
-      .upsert({ user_id: user.id, name: name || old?.name || "Career Master", text, data, confirmed, updated_at: new Date().toISOString() })
+      .upsert({ user_id: user.id, name: name || old?.name || "Career Master", text, data, confirmed, updated_at: new Date().toISOString(), change_note: reason ?? (old ? "Read again" : "First version") })
       .select()
       .single();
     if (error) throw new HttpError(500, friendlyDbError(error.message));
