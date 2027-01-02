@@ -100,7 +100,7 @@ export function Shell({
 
   return (
     <div className={`shell${collapsed ? " collapsed" : ""}${drawer ? " drawer-open" : ""}`}>
-      <aside className="side" aria-label="Main menu">
+      <aside className="sidebar" aria-label="Main menu">
         <button className="side-brand" onClick={() => go("home")} title="Belegfit">
           <span className="logo" aria-hidden>
             B

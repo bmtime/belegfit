@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cleanAdText } from "@/lib/extract-ad";
 import { pickBaseCv, quickFit, type CvLite } from "@/lib/cv-fit";
 import { supabase } from "@/lib/supabase-client";
@@ -17,6 +17,15 @@ import { addDays, callApi, callJson, deleteJob, fmtDate, today, totalMs, updateJ
 import { enqueue, queueAvailable, retryTask, track, useLastDone, useRunning, useTasks } from "./tasks";
 
 const VERDICTS: VerdictValue[] = ["apply", "stretch", "skip"];
+
+type JobTab = "report" | "cvs" | "apply" | "interview" | "ad";
+const JOB_TABS: [JobTab, string][] = [
+  ["report", "Fit report"],
+  ["cvs", "Across your CVs"],
+  ["apply", "Application"],
+  ["interview", "Interview prep"],
+  ["ad", "Ad and history"],
+];
 
 export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Run[]; onChange: (j: Job) => void; onDeleted: () => void }) {
   const r = job.check_result;
@@ -36,9 +45,16 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   const lastTask = useTasks().find((t) => t.server && t.jobId === job.id && t.kind !== "compare-models");
   const [error, setError] = useState("");
   const [peek, setPeek] = useState<{ id: string; top: number; left: number; width: number; above: boolean } | null>(null);
-  const [adOpen, setAdOpen] = useState(false);
+  // The tab lives in the URL hash (#apply), so a reload or a shared link opens the same tab.
+  const [tab, setTabState] = useState<JobTab>(() => {
+    const h = typeof window !== "undefined" ? window.location.hash.slice(1) : "";
+    return (JOB_TABS.find(([id]) => id === h)?.[0] ?? "report") as JobTab;
+  });
+  const setTab = (t: JobTab) => {
+    setTabState(t);
+    history.replaceState(history.state, "", t === "report" ? window.location.pathname + window.location.search : `#${t}`);
+  };
   const [activeMark, setActiveMark] = useState("");
-  const adRef = useRef<HTMLDetailsElement>(null);
 
   // The preview is placed with fixed coordinates, so hide it when the page moves.
   useEffect(() => {
@@ -53,10 +69,10 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   }, [peek]);
 
   useEffect(() => {
-    if (!adOpen || !activeMark) return;
+    if (tab !== "ad" || !activeMark) return;
     const el = document.querySelector(`mark[data-reqs~="${CSS.escape(activeMark)}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [adOpen, activeMark]);
+  }, [tab, activeMark]);
 
   function showPeek(id: string, el: HTMLElement) {
     if (typeof window === "undefined" || !window.matchMedia("(hover: hover)").matches) return;
@@ -70,8 +86,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
   function openInAd(id: string) {
     setPeek(null);
     setActiveMark(id);
-    setAdOpen(true);
-    if (adRef.current) adRef.current.open = true;
+    setTab("ad");
   }
 
   const TASK = { rerun: "check", draft: "draft", interview: "interview", compare: "check", reassess: "reassess" } as const;
@@ -134,7 +149,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div className="muted small">
             Checked {fmtDate(job.created_at)}
-            {job.cv_name ? <> against <b>{job.cv_name}</b></> : null} · {job.model} · prompts {job.prompt_version}
+            {job.cv_name ? <> · report for <b>{job.cv_name}</b></> : null}
           </div>
           <h1>{job.title || r.extract.title || "Untitled role"}</h1>
           <div className="muted">{[job.company || r.extract.company, job.location || r.extract.location, r.extract.seniority].filter(Boolean).join(" · ")}</div>
@@ -186,7 +201,15 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         </details>
       )}
 
-      <DecisionCard job={job} disabled={!!busy} onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })} />
+      <DecisionCard
+        job={job}
+        disabled={!!busy}
+        onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })}
+        onTailor={() => {
+          setTab("cvs");
+          setTimeout(() => document.getElementById("tailor")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+        }}
+      />
 
       <div className="row">
         <div className="side">
@@ -246,12 +269,23 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
           <MyVerdict job={job} onChange={onChange} />
 
           <div className="muted small">
-            Trace: {r.trace.map((t) => `${t.step} ${(t.ms / 1000).toFixed(1)} s${t.retried ? " (retried)" : ""}`).join(" · ")} · total{" "}
+            {job.model} · prompts {job.prompt_version} · {r.trace.map((t) => `${t.step} ${(t.ms / 1000).toFixed(1)} s${t.retried ? " (retried)" : ""}`).join(" · ")} · total{" "}
             {(totalMs(r.trace) / 1000).toFixed(1)} s
           </div>
         </div>
 
         <div className="main">
+          <nav className="tabbar" aria-label="Report sections">
+            {JOB_TABS.map(([id, label]) => (
+              <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+                {label}
+                {id === "apply" && job.draft_result && <span className="tab-dot" aria-label="done" />}
+                {id === "interview" && job.interview_result && <span className="tab-dot" aria-label="done" />}
+              </button>
+            ))}
+          </nav>
+          {tab === "report" && (
+          <>
           <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
             <h2>Requirement by requirement</h2>
             <a className="small" href="?tab=how#fit">How is this worked out?</a>
@@ -397,21 +431,27 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
             </div>
           )}
 
-          <Coverage job={job} disabled={!!busy} onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })} />
+          </>
+          )}
 
-          <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", { jobId: job.id, language })} />
+          {tab === "cvs" && <Coverage job={job} disabled={!!busy} onUse={(cvId) => run("rerun", { ad: job.ad, url: job.url ?? undefined, jobId: job.id, cvId })} />}
 
-          <InterviewPrep job={job} busy={busy === "interview"} disabled={!!busy} onRun={() => run("interview", { jobId: job.id })} />
+          {tab === "apply" && <Drafts job={job} busy={busy === "draft"} disabled={!!busy} onDraft={(language) => run("draft", { jobId: job.id, language })} />}
 
-          <History runs={runs} />
+          {tab === "interview" && <InterviewPrep job={job} busy={busy === "interview"} disabled={!!busy} onRun={() => run("interview", { jobId: job.id })} />}
 
-          <details className="card" ref={adRef} open={adOpen} onToggle={(e) => setAdOpen((e.currentTarget as HTMLDetailsElement).open)}>
-            <summary style={{ cursor: "pointer", fontWeight: 500 }}>Original job ad</summary>
-            <p className="muted small" style={{ margin: "8px 0" }}>
-              Highlighted: where each requirement comes from. Dotted underline means the closest passage, because the ad words it differently.
-            </p>
-            <AdText ad={adText} items={reqs.map((q) => ({ id: q.id, label: q.text, span: spans.get(q.id) ?? null }))} active={activeMark} />
-          </details>
+          {tab === "ad" && (
+            <>
+              <div className="card">
+                <h2>Original job ad</h2>
+                <p className="muted small" style={{ margin: 0 }}>
+                  Highlighted: where each requirement comes from. Dotted underline means the closest passage, because the ad words it differently.
+                </p>
+                <AdText ad={adText} items={reqs.map((q) => ({ id: q.id, label: q.text, span: spans.get(q.id) ?? null }))} active={activeMark} />
+              </div>
+              <History runs={runs} />
+            </>
+          )}
         </div>
       </div>
     </>
@@ -784,29 +824,43 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
   // Notes on rows the CV didn't fully cover are things worth adding to the CV.
   const statusByKey = new Map(job.check_result!.extract.requirements.map((q) => [reqKey(q.text), job.check_result!.matches.find((m) => m.req_id === q.id)?.status]));
   const toAdd = notes.filter((n) => n.comment && statusByKey.get(reqKey(n.req_text)) !== "matched");
+  const changed = !!r && r.verdict.verdict !== first;
   return (
-    <div className="card" style={{ borderColor: "var(--accent-line)", background: "var(--accent-bg)" }}>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <b>With your {notes.length} note{notes.length > 1 ? "s" : ""}</b>
-        <button className="btn" onClick={onRetry} disabled={busy}>
-          {busy ? "Re-checking…" : "Re-check again"}
+    <details className="card notes-check" open={changed || busy}>
+      <summary>
+        <span>
+          <b>With your {notes.length} note{notes.length > 1 ? "s" : ""}:</b>{" "}
+          {r ? (
+            <>
+              <span className={`chip ${r.verdict.verdict}`}>{r.verdict.verdict}</span>{" "}
+              <span className="muted small">{changed ? `was ${first} before your notes` : "same as before"}</span>
+            </>
+          ) : busy ? (
+            <span className="muted small">re-checking…</span>
+          ) : (
+            <span className="muted small">not re-checked yet</span>
+          )}
+          {toAdd.length > 0 && <span className="muted small"> · {toAdd.length} worth adding to your CV</span>}
+        </span>
+        <button
+          className="btn sm"
+          onClick={(e) => {
+            e.preventDefault();
+            onRetry();
+          }}
+          disabled={busy}
+        >
+          {busy ? "Re-checking…" : r ? "Re-check again" : "Re-check with notes"}
         </button>
-      </div>
-      {busy && !r && <div className="muted">The AI is re-checking with your notes…</div>}
+      </summary>
       {r && (
         <>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-            <span className={`verdict v-${r.verdict.verdict}`} style={{ fontSize: 30, lineHeight: "34px" }}>{r.verdict.verdict}</span>
-            <span className="muted small">{r.verdict.verdict === first ? `same as before (${first})` : `was ${first} before your notes`}</span>
-          </div>
           <p style={{ margin: 0 }}>{r.verdict.summary}</p>
-          {r.verdict.dont_claim.length > 0 && (
-            <ul className="tight small">{r.verdict.dont_claim.map((x, i) => <li key={i}>{x}</li>)}</ul>
-          )}
+          {r.verdict.dont_claim.length > 0 && <ul className="tight small">{r.verdict.dont_claim.map((x, i) => <li key={i}>{x}</li>)}</ul>}
         </>
       )}
       {toAdd.length > 0 && (
-        <div className="small" style={{ borderTop: "1px solid var(--accent-line)", paddingTop: 10 }}>
+        <div className="small" style={{ borderTop: "1px solid var(--line2)", paddingTop: 10 }}>
           <b>Worth adding to your CV:</b> employers can&apos;t see your notes, only your CV. Consider a line covering:
           <ul className="tight" style={{ marginTop: 4 }}>
             {toAdd.map((n) => <li key={n.req_text}>{n.comment}</li>)}
@@ -814,7 +868,7 @@ function Reassessed({ job, busy, onRetry }: { job: Job; busy: boolean; onRetry: 
         </div>
       )}
       <div className="muted small">The agent&apos;s first verdict stays as it was, so Evals still measures it fairly.</div>
-    </div>
+    </details>
   );
 }
 
@@ -868,11 +922,11 @@ function Drafts({ job, busy, disabled, onDraft }: { job: Job; busy: boolean; dis
 
   return (
     <div className="card">
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+      <div className="section-head">
         <h2>Application drafts</h2>
-        <div className="btns" style={{ alignItems: "flex-end" }}>
-          <label style={{ minWidth: 140 }}>
-            Letter language
+        <div className="section-actions">
+          <label className="inline-field small">
+            Letter in
             <select value={language} onChange={(e) => setLanguage(e.target.value)}>
               {["English", "German", "French", "Italian"].map((l) => (
                 <option key={l}>{l}</option>
@@ -885,7 +939,7 @@ function Drafts({ job, busy, disabled, onDraft }: { job: Job; busy: boolean; dis
         </div>
       </div>
 
-      {!d && <p className="muted" style={{ margin: 0 }}>Writes CV bullets and a cover letter from the evidence above, then a second pass checks them against your CV.</p>}
+      {!d && <p className="muted" style={{ margin: 0 }}>Writes CV bullets and a cover letter from the fit report&apos;s evidence, then a second pass checks them against your CV.</p>}
 
       {d && (
         <>
@@ -1139,7 +1193,7 @@ const KIND_TITLE: Record<DecisionKind, (d: Decision, potential: string) => strin
 };
 
 /** v4: one clear answer per job, from all your CVs and your Career Master. */
-function DecisionCard({ job, disabled, onUse }: { job: Job; disabled: boolean; onUse: (cvId: string) => void }) {
+function DecisionCard({ job, disabled, onUse, onTailor }: { job: Job; disabled: boolean; onUse: (cvId: string) => void; onTailor: () => void }) {
   const c = job.check_result?.coverage;
   const [copied, setCopied] = useState<string | null>(null);
   if (!c) return null;
@@ -1181,7 +1235,7 @@ function DecisionCard({ job, disabled, onUse }: { job: Job; disabled: boolean; o
           ))}
         </ol>
       )}
-      {d.kind === "adjust" && d.add.length > 0 && d.cv_id && <AdjustPreview key={job.id} jobId={job.id} cvName={d.cv_name} disabled={disabled} onRecheck={onUse} />}
+      {d.kind === "adjust" && d.add.length > 0 && d.cv_id && <AdjustPreview key={job.id} jobId={job.id} cvName={d.cv_name} editHref={`?tab=cv&cv=${d.cv_id}`} disabled={disabled} onRecheck={onUse} />}
       {d.kind === "no_tailor" && d.gaps.length > 0 && (
         <div className="small">
           <b>Nothing of yours covers:</b>
@@ -1191,13 +1245,13 @@ function DecisionCard({ job, disabled, onUse }: { job: Job; disabled: boolean; o
 
       <div className="btns">
         {d.kind === "tailor" && (
-          <button className="btn primary" onClick={() => document.getElementById("tailor")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+          <button className="btn primary" onClick={onTailor}>
             Create a tailored CV
           </button>
         )}
-        {d.cv_id && d.kind !== "tailor" && (
+        {d.cv_id && d.kind !== "tailor" && d.kind !== "adjust" && (
           <a className="btn" href={`?tab=cv&cv=${d.cv_id}`}>
-            {d.kind === "adjust" ? `Open ${d.cv_name} to edit by hand` : `Open ${d.cv_name}`}
+            Open {d.cv_name}
           </a>
         )}
         {reportOther && (

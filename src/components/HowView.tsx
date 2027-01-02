@@ -1,4 +1,5 @@
 "use client";
+import { PageHeader } from "./ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { ADJUST_LIMIT } from "@/lib/coverage";
 
@@ -234,12 +235,7 @@ export function HowView() {
 
   return (
     <>
-      <div>
-        <h1>How Belegfit works</h1>
-        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
-          The AI reads and suggests; code checks. Anything said about you must be backed by text that really is in your CVs or Career Master.
-        </p>
-      </div>
+      <PageHeader title="How it works" sub="The AI reads and suggests; code checks. Anything said about you must be backed by text that really is in your CVs or Career Master." />
 
       <nav className="journey" aria-label="The journey">
         {JOURNEY.map((j, i) => (

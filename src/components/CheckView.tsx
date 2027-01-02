@@ -1,4 +1,5 @@
 "use client";
+import { PageHeader } from "./ui";
 import { useEffect, useRef, useState } from "react";
 import { findUrl } from "@/lib/extract-ad";
 import { supabase } from "@/lib/supabase-client";
@@ -114,23 +115,12 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
 
   return (
     <>
-      <div>
-        <h1>Check a job</h1>
-        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
-          Paste the ad text or a link, in any language.
-        </p>
-      </div>
+      <PageHeader title="Check a job" sub="Paste the ad text or a link, in any language. The check compares it with all your CVs and your Career Master." />
       <div className="card">
-        <div className="btns" style={{ alignItems: "center" }}>
-          <button className="btn" onClick={paste} disabled={!!busy}>
-            Paste copied ad
-          </button>
-          <span className="muted small" style={{ flex: "1 1 260px" }}>
-            Copy the ad&apos;s text or its link on the job site, then click this. A link is read for you. Or paste straight into the box below.
-          </span>
-        </div>
         <label>
-          Link to the ad <span className="muted small" style={{ fontWeight: 400 }}>(keep it, to find the ad again when you apply)</span>
+          <span>
+            Link to the ad <span className="muted small" style={{ fontWeight: 400 }}>· kept, to find the ad again when you apply</span>
+          </span>
           <div style={{ display: "flex", gap: 8 }}>
             <input id="url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" style={{ flex: 1 }} />
             <button className="btn" style={{ flex: "none" }} disabled={!!busy || !/^https?:\/\/.+\..+/.test(url)} onClick={(e) => { e.preventDefault(); readLink(url); }}>
@@ -138,13 +128,20 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
             </button>
           </div>
         </label>
+        <div className="field-head">
+          <label htmlFor="ad">Job ad</label>
+          <button className="btn sm" onClick={paste} disabled={!!busy} title="Copy the ad's text or its link on the job site, then click this. A link is read for you.">
+            Paste copied ad
+          </button>
+        </div>
         <label>
-          Job ad
+          <span className="sr-only">Job ad text</span>
           <textarea id="ad" value={ad} onChange={(e) => setAd(e.target.value)} style={{ minHeight: 320 }} placeholder="Paste the job ad here, or read it from the link above" />
         </label>
         {note && <div className="small" style={{ color: "var(--accent-ink)" }}>{note}</div>}
+        <div className="form-foot">
         {cvs.length > 1 && (
-          <label style={{ maxWidth: 360 }}>
+          <label className="inline-field">
             Report for
             <select value={cvId} onChange={(e) => setCvId(e.target.value)}>
               <option value="">Best fit (checks all your CVs)</option>
@@ -157,7 +154,6 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
             </select>
           </label>
         )}
-        <div className="btns" style={{ alignItems: "center" }}>
           <button className="btn primary" onClick={check} disabled={!!busy || ad.trim().length < 20}>
             {busy === "check" ? "Adding…" : "Check fit"}
           </button>

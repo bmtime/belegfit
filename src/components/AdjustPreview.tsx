@@ -11,7 +11,7 @@ type Saved = { id: string; name: string; copy: boolean; count: number };
  * One-click Adjust. "Preview changes" asks the AI where each suggested line goes and how to word
  * it; you see every change, untick any you don't want, and only "Save" writes to your CVs.
  */
-export function AdjustPreview({ jobId, cvName, disabled, onRecheck }: { jobId: string; cvName: string; disabled: boolean; onRecheck: (cvId: string) => void }) {
+export function AdjustPreview({ jobId, cvName, editHref, disabled, onRecheck }: { jobId: string; cvName: string; editHref?: string; disabled: boolean; onRecheck: (cvId: string) => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [keep, setKeep] = useState<Record<string, boolean>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -106,6 +106,11 @@ export function AdjustPreview({ jobId, cvName, disabled, onRecheck }: { jobId: s
               `Preview changes to ${cvName}`
             )}
           </button>
+          {editHref && (
+            <a className="linkish" href={editHref}>
+              or edit it by hand
+            </a>
+          )}
         </div>
         {busy === "preview" && <div className="muted small">About 10 to 20 seconds. Nothing is saved until you click Save.</div>}
         {error && <div className="error">{error}</div>}

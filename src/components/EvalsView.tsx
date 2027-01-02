@@ -2,6 +2,7 @@
 import { byModelFromRuns, rowAccuracy, summarize, toGoldenLine } from "@/lib/evals";
 import { MIGRATION_HINT } from "@/lib/runs";
 import { ModelCompare } from "./ModelCompare";
+import { PageHeader, Section, Stat } from "./ui";
 import type { Job, Run } from "@/lib/types";
 
 export function EvalsView({ jobs, runs, migrated, onOpen, onRefresh }: { jobs: Job[]; runs: Run[]; migrated: boolean; onOpen: (id: string) => void; onRefresh: () => void }) {
@@ -22,39 +23,40 @@ export function EvalsView({ jobs, runs, migrated, onOpen, onRefresh }: { jobs: J
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
-        <div>
-          <h1>How good is the agent?</h1>
-          <a className="small" href="?tab=how#evals">How Evals and the checks work</a>
-          <p className="muted" style={{ margin: "6px 0 0", maxWidth: 720 }}>
-            Based on the {s.judged} jobs where you saved your own verdict. Aim for 20 before trusting these numbers.
-          </p>
-        </div>
-        <button className="btn" onClick={exportGolden} disabled={judged.length === 0}>
-          Export test set (golden.jsonl)
-        </button>
-      </div>
+      <PageHeader
+        title="Evals"
+        sub={
+          <>
+            How good is the agent? Based on the {s.judged} job{s.judged === 1 ? "" : "s"} where you saved your own verdict; aim for 20 before trusting these
+            numbers. <a href="?tab=how#evals">How Evals work</a>
+          </>
+        }
+        actions={
+          <button className="btn" onClick={exportGolden} disabled={judged.length === 0} title="Your judged jobs as golden.jsonl, for npm run eval">
+            Export test set
+          </button>
+        }
+      />
 
       <div className="kpis">
-        <Kpi label="Agrees with your verdict" value={s.judged ? `${s.agree} / ${s.judged}` : "—"} sub={s.judged ? `${Math.round((s.agree / s.judged) * 100)}%` : "save some verdicts first"} />
-        <Kpi label="Simple rule agrees" value={s.judged ? `${s.ruleAgree} / ${s.judged}` : "—"} sub="the model should beat this" />
-        <Kpi
+        <Stat label="Agrees with your verdict" value={s.judged ? `${s.agree} / ${s.judged}` : "—"} sub={s.judged ? `${Math.round((s.agree / s.judged) * 100)}%` : "save some verdicts first"} />
+        <Stat label="Simple rule agrees" value={s.judged ? `${s.ruleAgree} / ${s.judged}` : "—"} sub="the model should beat this" />
+        <Stat
           label="Requirement matching right"
           value={rows.rated ? `${rows.agree} / ${rows.rated}` : "—"}
           sub={rows.rated ? "rows where you gave a status" : "rate rows with a note on a report"}
         />
-        <Kpi label="Made-up evidence caught" value={`${s.downgraded}`} sub={`of ${s.claims} claimed matches`} />
-        <Kpi label="Median check time" value={s.medianSec ? `${s.medianSec.toFixed(1)} s` : "—"} sub={`${jobs.length} checks`} />
+        <Stat label="Made-up evidence caught" value={`${s.downgraded}`} sub={`of ${s.claims} claimed matches`} />
+        <Stat label="Median check time" value={s.medianSec ? `${s.medianSec.toFixed(1)} s` : "—"} sub={`${jobs.length} checks`} />
       </div>
 
       {migrated && <ModelCompare jobs={jobs} runs={runs} onRefresh={onRefresh} onOpen={onOpen} />}
 
-      <div className="main" style={{ flex: "none" }}>
-        <h2>By model and prompt version</h2>
+      <Section title="By model and prompt version">
         {!migrated ? (
-          <div className="card muted small">{MIGRATION_HINT}</div>
+          <span className="muted small">{MIGRATION_HINT}</span>
         ) : models.length === 0 ? (
-          <div className="card muted">No runs saved yet. Every check from now on is kept here, re-runs included.</div>
+          <span className="muted">No runs saved yet. Every check from now on is kept here, re-runs included.</span>
         ) : (
           <>
             <div className="scroll">
@@ -84,11 +86,10 @@ export function EvalsView({ jobs, runs, migrated, onOpen, onRefresh }: { jobs: J
             </p>
           </>
         )}
-      </div>
+      </Section>
 
       {rows.wrong.length > 0 && (
-        <div className="main" style={{ flex: "none" }}>
-          <h2>Requirements the agent rated differently from you</h2>
+        <Section title="Requirements the agent rated differently from you" sub="The best cases to improve the matching prompt with: each one is a labelled example.">
           <div className="scroll">
             <table className="t stack">
               <thead>
@@ -114,14 +115,12 @@ export function EvalsView({ jobs, runs, migrated, onOpen, onRefresh }: { jobs: J
               </tbody>
             </table>
           </div>
-          <p className="muted small" style={{ margin: 0 }}>These are the best cases to improve the matching prompt with: each one is a labelled example.</p>
-        </div>
+        </Section>
       )}
 
-      <div className="main" style={{ flex: "none" }}>
-        <h2>Where the agent disagreed with you</h2>
+      <Section title="Where the agent disagreed with you">
         {disagreements.length === 0 ? (
-          <div className="card muted">No disagreements yet.</div>
+          <span className="muted">No disagreements yet.</span>
         ) : (
           <div className="scroll">
             <table className="t stack">
@@ -150,17 +149,7 @@ export function EvalsView({ jobs, runs, migrated, onOpen, onRefresh }: { jobs: J
             </table>
           </div>
         )}
-      </div>
+      </Section>
     </>
-  );
-}
-
-function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return (
-    <div className="card" style={{ gap: 4 }}>
-      <div className="muted small">{label}</div>
-      <div className="kpi">{value}</div>
-      <div className="muted small">{sub}</div>
-    </div>
   );
 }

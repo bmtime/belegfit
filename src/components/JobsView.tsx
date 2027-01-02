@@ -1,18 +1,25 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { planRechecks, suggestCv, type CvLite, type RecheckPlan } from "@/lib/cv-fit";
+import { planRechecks, type CvLite, type RecheckPlan } from "@/lib/cv-fit";
 import type { DecisionKind } from "@/lib/coverage";
+import { dueLabel } from "@/lib/followups";
 import { reqKey } from "@/lib/grounding";
 import { PROMPT_VERSION } from "@/lib/prompts";
 import { supabase } from "@/lib/supabase-client";
-import { STATUSES, type Job, type JobStatus } from "@/lib/types";
-import { callApi, fmtDate, fmtDay, today } from "./api";
+import type { Job, JobStatus } from "@/lib/types";
+import { callApi, fmtDate, today } from "./api";
 import { cancelTasks, enqueue, queueAvailable, track, useTasks } from "./tasks";
+import { Empty, FitBar, JobLink, NEXT_LABEL, NextBadge, PageHeader, StatusBadge } from "./ui";
 
-const ORDER: JobStatus[] = ["saved", "applied", "interview", "offer", "rejected", "skipped"];
 type Verdict = "apply" | "stretch" | "skip";
 type Sort = "newest" | "fit" | "follow";
 const RANK: Record<Verdict, number> = { apply: 0, stretch: 1, skip: 2 };
+const NEXT_RANK: Record<DecisionKind, number> = { send: 0, adjust: 1, tailor: 2, no_tailor: 3 };
+/** Status groups for the filter: open work first, finished ones together. */
+type Group = "all" | "open" | "applied" | "closed" | "follow";
+const OPEN: JobStatus[] = ["saved"];
+const APPLIED: JobStatus[] = ["applied", "interview", "offer"];
+const CLOSED: JobStatus[] = ["rejected", "skipped"];
 
 /** The verdict that counts: yours if you gave one, else the re-check with your notes, else the agent's. */
 function bestVerdict(j: Job): Verdict | null {
@@ -35,17 +42,26 @@ function mustMissing(j: Job): string[] {
     .map((q) => q.text);
 }
 
-const NEXT: Record<DecisionKind, string> = { send: "Send", adjust: "Adjust", tailor: "Tailor", no_tailor: "Don't tailor" };
+/** One short line on why: the first missing must-have, else the CV to use, else the summary. */
+function reason(j: Job): { text: string; warn?: boolean } {
+  const miss = mustMissing(j);
+  if (miss.length) return { text: `Missing: ${miss[0]}${miss.length > 1 ? ` (+${miss.length - 1} more)` : ""}`, warn: true };
+  const d = j.check_result?.coverage?.decision;
+  if (d?.kind === "adjust" && d.cv_name) return { text: `Add ${d.add.length} line${d.add.length === 1 ? "" : "s"} to ${d.cv_name}` };
+  if (d?.kind === "send" && d.cv_name) return { text: `Use ${d.cv_name}` };
+  return { text: j.feedback?.reassessed?.verdict.summary ?? j.check_result?.verdict.summary ?? "" };
+}
 
-const modelName = (m: string | null) => (m ? m.replace(/^(azure|gemini|ollama):/, "") : "");
+const nextOf = (j: Job) => j.check_result?.coverage?.decision.kind;
 
-export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id: string) => void; onRefresh?: () => void }) {
-  const [filter, setFilter] = useState<JobStatus | "all">("all");
-  const [verdict, setVerdict] = useState<Verdict | "all">("all");
+export function JobsView({ jobs, onOpen, onRefresh, onNew }: { jobs: Job[]; onOpen: (id: string) => void; onRefresh?: () => void; onNew?: () => void }) {
+  const [group, setGroup] = useState<Group>("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>("newest");
   const [next, setNext] = useState<DecisionKind | "all">("all");
+  const [recheck, setRecheck] = useState(false);
   const [cvs, setCvs] = useState<CvLite[]>([]);
+  const [hasMaster, setHasMaster] = useState(false);
   const tasks = useTasks();
   useEffect(() => {
     supabase()
@@ -58,109 +74,104 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
       .maybeSingle()
       .then(({ data }) => setHasMaster(!!data));
   }, []);
-  const [hasMaster, setHasMaster] = useState(false);
 
   const t = today();
-  const due = jobs
-    .filter((j) => j.follow_up_at && j.follow_up_at <= t && (j.status === "applied" || j.status === "interview"))
-    .sort((a, b) => (a.follow_up_at ?? "").localeCompare(b.follow_up_at ?? ""));
-  const count = (s: JobStatus) => jobs.filter((j) => j.status === s).length;
-  const vCount = (v: Verdict) => jobs.filter((j) => bestVerdict(j) === v).length;
-  const staleCv = cvs.length ? jobs.filter((j) => !cvs.some((c) => c.id === j.cv_id)).length : 0;
+  const isDue = (j: Job) => !!j.follow_up_at && j.follow_up_at <= t && (j.status === "applied" || j.status === "interview");
+  const inGroup = (j: Job, g: Group) =>
+    g === "all" || (g === "open" && OPEN.includes(j.status)) || (g === "applied" && APPLIED.includes(j.status)) || (g === "closed" && CLOSED.includes(j.status)) || (g === "follow" && isDue(j));
+  const gCount = (g: Group) => jobs.filter((j) => inGroup(j, g)).length;
+  const nCount = (k: DecisionKind) => jobs.filter((j) => inGroup(j, group) && nextOf(j) === k).length;
+  const plan = useMemo(() => (cvs.length ? planRechecks(jobs, cvs, hasMaster, PROMPT_VERSION) : []), [jobs, cvs, hasMaster]);
+  const stale = plan.filter((p) => p.pick).length;
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const list = jobs.filter(
       (j) =>
-        (filter === "all" || j.status === filter) &&
-        (verdict === "all" || bestVerdict(j) === verdict) &&
-        (next === "all" || j.check_result?.coverage?.decision.kind === next) &&
+        inGroup(j, group) &&
+        (next === "all" || nextOf(j) === next) &&
         (!needle || [j.title, j.company, j.location].some((x) => x?.toLowerCase().includes(needle))),
     );
     const bySort = {
       newest: (a: Job, b: Job) => b.created_at.localeCompare(a.created_at),
       fit: (a: Job, b: Job) => {
+        const na = nextOf(a);
+        const nb = nextOf(b);
         const va = bestVerdict(a);
         const vb = bestVerdict(b);
-        return (va ? RANK[va] : 3) - (vb ? RANK[vb] : 3) || (b.check_result?.verdict.confidence ?? 0) - (a.check_result?.verdict.confidence ?? 0);
+        return (na ? NEXT_RANK[na] : 4) - (nb ? NEXT_RANK[nb] : 4) || (va ? RANK[va] : 3) - (vb ? RANK[vb] : 3);
       },
       follow: (a: Job, b: Job) => (a.follow_up_at ?? "9999").localeCompare(b.follow_up_at ?? "9999"),
     }[sort];
     return [...list].sort(bySort);
-  }, [jobs, filter, verdict, next, q, sort]);
-  const nCount = (k: DecisionKind) => jobs.filter((j) => j.check_result?.coverage?.decision.kind === k).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobs, group, next, q, sort, t]);
+
+  const groups: { id: Group; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "open", label: "To decide" },
+    { id: "applied", label: "Applied" },
+    { id: "closed", label: "Closed" },
+  ];
+  const due = gCount("follow");
+  const filtered = group !== "all" || next !== "all" || !!q.trim();
 
   return (
     <>
-      <div>
-        <h1>Your jobs</h1>
-        <p className="muted" style={{ margin: "6px 0 0" }}>
-          {jobs.length} checked · <b className="v-apply">{vCount("apply")} apply</b> · <b className="v-stretch">{vCount("stretch")} stretch</b> ·{" "}
-          {vCount("skip")} skip · {count("applied") + count("interview")} in progress · {count("offer")} offer{count("offer") === 1 ? "" : "s"}
-          {staleCv > 0 && (
-            <>
-              {" "}
-              · <span style={{ color: "var(--warn-ink)" }}>{staleCv} checked with a CV you&apos;ve since deleted</span>
-            </>
-          )}
-        </p>
-      </div>
+      <PageHeader
+        title="Jobs"
+        sub={
+          jobs.length
+            ? `${jobs.length} checked · ${jobs.filter((j) => nextOf(j) === "send").length} ready to send · ${jobs.filter((j) => nextOf(j) === "adjust").length} to adjust`
+            : "Every job you check lands here."
+        }
+        actions={
+          <>
+            {plan.length > 0 && (
+              <button className="btn" aria-expanded={recheck} onClick={() => setRecheck((x) => !x)}>
+                Re-check{stale > 0 && <span className="count">{stale}</span>}
+              </button>
+            )}
+            {onNew && (
+              <button className="btn primary" onClick={onNew}>
+                + Check a job
+              </button>
+            )}
+          </>
+        }
+      />
 
-      {jobs.length > 0 && cvs.length > 0 && <Recheck jobs={jobs} cvs={cvs} hasMaster={hasMaster} onOpen={onOpen} onRefresh={onRefresh} />}
-
-      {due.length > 0 && (
-        <div className="panel-warn">
-          <b>Follow up today</b>
-          <ul className="tight">
-            {due.map((j) => (
-              <li key={j.id}>
-                <button onClick={() => onOpen(j.id)} style={{ all: "unset", cursor: "pointer", textDecoration: "underline" }}>
-                  {j.title || "Untitled role"}
-                  {j.company ? `, ${j.company}` : ""}
-                </button>{" "}
-                <span className="small">
-                  (due {fmtDay(j.follow_up_at!)}
-                  {j.applied_at ? `, applied ${fmtDay(j.applied_at)}` : ""})
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {recheck && plan.length > 0 && <Recheck jobs={jobs} cvs={cvs} plan={plan} onOpen={onOpen} onRefresh={onRefresh} onClose={() => setRecheck(false)} />}
 
       {jobs.length > 0 && (
-        <div className="jobs-tools">
-          <div className="pipeline" role="group" aria-label="Filter by status">
-            <button className="pill" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-              All <b>{jobs.length}</b>
-            </button>
-            {ORDER.filter((s) => STATUSES.includes(s)).map((s) => (
-              <button key={s} className="pill" aria-pressed={filter === s} onClick={() => setFilter(s)}>
-                {s} <b>{count(s)}</b>
+        <div className="toolbar">
+          <div className="seg-tabs" role="group" aria-label="Show jobs">
+            {groups.map((g) => (
+              <button key={g.id} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>
+                {g.label} <span className="seg-n">{gCount(g.id)}</span>
               </button>
             ))}
+            {due > 0 && (
+              <button className="seg-warn" aria-pressed={group === "follow"} onClick={() => setGroup("follow")}>
+                Follow up <span className="seg-n">{due}</span>
+              </button>
+            )}
           </div>
-          <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search role, company, place" aria-label="Search jobs" style={{ flex: "1 1 220px", maxWidth: 320 }} />
-            <select value={verdict} onChange={(e) => setVerdict(e.target.value as Verdict | "all")} aria-label="Filter by verdict" style={{ width: "auto" }}>
-              <option value="all">Any verdict</option>
-              <option value="apply">Apply ({vCount("apply")})</option>
-              <option value="stretch">Stretch ({vCount("stretch")})</option>
-              <option value="skip">Skip ({vCount("skip")})</option>
-            </select>
+          <div className="toolbar-right">
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search role, company or place" />
             {jobs.some((j) => j.check_result?.coverage) && (
-              <select value={next} onChange={(e) => setNext(e.target.value as DecisionKind | "all")} aria-label="Filter by next step" style={{ width: "auto" }}>
+              <select value={next} onChange={(e) => setNext(e.target.value as DecisionKind | "all")} aria-label="Filter by next step">
                 <option value="all">Any next step</option>
-                {(Object.keys(NEXT) as DecisionKind[]).map((k) => (
+                {(Object.keys(NEXT_LABEL) as DecisionKind[]).map((k) => (
                   <option key={k} value={k}>
-                    {NEXT[k]} ({nCount(k)})
+                    {NEXT_LABEL[k]} ({nCount(k)})
                   </option>
                 ))}
               </select>
             )}
-            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort" style={{ width: "auto" }}>
-              <option value="newest">Newest first</option>
-              <option value="fit">Best fit first</option>
+            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+              <option value="newest">Newest</option>
+              <option value="fit">Best fit</option>
               <option value="follow">Follow-up date</option>
             </select>
           </div>
@@ -168,167 +179,89 @@ export function JobsView({ jobs, onOpen, onRefresh }: { jobs: Job[]; onOpen: (id
       )}
 
       {jobs.length === 0 ? (
-        <div className="card muted">No jobs yet. Check one on the Check tab.</div>
+        <Empty
+          action={
+            onNew && (
+              <button className="btn primary" onClick={onNew}>
+                Check your first job
+              </button>
+            )
+          }
+        >
+          No jobs yet.
+        </Empty>
       ) : shown.length === 0 ? (
-        <div className="card muted">No jobs match these filters.</div>
+        <Empty
+          action={
+            filtered && (
+              <button
+                className="btn"
+                onClick={() => {
+                  setGroup("all");
+                  setNext("all");
+                  setQ("");
+                }}
+              >
+                Clear filters
+              </button>
+            )
+          }
+        >
+          No jobs match.
+        </Empty>
       ) : (
-        <div className="scroll">
-          <table className="t stack jobs">
-            <thead>
-              <tr>
-                <th scope="col" style={{ width: "23%" }}>Role</th>
-                <th scope="col" style={{ width: "19%" }}>Fit</th>
-                <th scope="col" style={{ width: "26%" }}>Why</th>
-                <th scope="col" style={{ width: "16%" }}>CV · model</th>
-                <th scope="col" style={{ width: "16%" }}>Your progress</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((j) => {
-                const r = j.check_result;
-                const v = bestVerdict(j);
-                const miss = mustMissing(j);
-                const total = r ? r.counts.matched + r.counts.partial + r.counts.missing : 0;
-                const running = tasks.find((x) => x.status === "running" && x.jobId === j.id);
-                const notes = Object.keys(j.feedback?.rows ?? {}).length;
-                return (
-                  <tr key={j.id} className="click" onClick={() => onOpen(j.id)}>
-                    <th scope="row">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpen(j.id);
-                        }}
-                        style={{ all: "unset", cursor: "pointer", fontWeight: 600 }}
-                      >
-                        {j.title || "Untitled role"}
-                      </button>
-                      <div className="muted small clamp1" title={[j.company, j.location].filter(Boolean).join(" · ")}>
-                        {[j.company, j.location].filter(Boolean).join(" · ")}
-                      </div>
-                      <div className="small" style={{ marginTop: 2 }}>
-                        {j.url && /^https?:\/\//i.test(j.url) ? (
-                          <a href={j.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-                            Open ad ↗
-                          </a>
-                        ) : (
-                          <span style={{ color: "var(--warn-ink)" }}>No link saved</span>
-                        )}
-                        <span className="muted"> · {fmtDate(j.created_at)}</span>
-                      </div>
-                    </th>
-                    <td data-l="Fit">
-                      {running ? (
-                        <span className="small">
-                          <span className="spinner" /> {running.label}…
-                        </span>
-                      ) : v ? (
-                        <>
-                          <span className={`chip ${v}`}>{v}</span>
-                          {j.my_verdict ? <span className="muted small"> yours</span> : j.feedback?.reassessed ? <span className="muted small"> with notes</span> : null}
-                          {r && (
-                            <span className="muted small">
-                              {" "}
-                              · {Math.round(r.verdict.confidence * 100)}%
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        "—"
-                      )}
-                      {r?.coverage && !running && (
-                        <div className="small" style={{ marginTop: 4 }}>
-                          <span className={`next n-${r.coverage.decision.kind}`}>{NEXT[r.coverage.decision.kind]}</span>
-                          {r.coverage.decision.cv_name && r.coverage.decision.kind !== "tailor" && <span className="muted"> {r.coverage.decision.cv_name}</span>}
-                        </div>
-                      )}
-                      {r && total > 0 && (
-                        <>
-                          <div className="fitbar" aria-label={`${r.counts.matched} matched, ${r.counts.partial} partly, ${r.counts.missing} missing of ${total}`}>
-                            <span style={{ width: `${(r.counts.matched / total) * 100}%` }} className="m" />
-                            <span style={{ width: `${(r.counts.partial / total) * 100}%` }} className="p" />
-                            <span style={{ width: `${(r.counts.missing / total) * 100}%` }} className="x" />
-                          </div>
-                          <div className="small muted">
-                            {r.counts.matched} matched · {r.counts.partial} partly · {r.counts.missing} missing
-                          </div>
-                        </>
-                      )}
-                    </td>
-                    <td data-l="Why">
-                      {miss.length > 0 && (
-                        <div className="small" style={{ color: "var(--warn-ink)" }}>
-                          <b>Must-have missing:</b> {miss.slice(0, 2).join("; ")}
-                          {miss.length > 2 ? ` (+${miss.length - 2})` : ""}
-                        </div>
-                      )}
-                      <div className="small clamp3">{j.feedback?.reassessed?.verdict.summary ?? r?.verdict.summary}</div>
-                    </td>
-                    <td data-l="CV">
-                      <CvUsed job={j} cvs={cvs} />
-                      {j.model && <div className="muted small">{modelName(j.model)}</div>}
-                    </td>
-                    <td data-l="Progress">
-                      <span className="chip neutral">{j.status}</span>
-                      <div className="progress-marks small">
-                        <Mark done={!!j.my_verdict} label={j.my_verdict ? `Your verdict: ${j.my_verdict}` : "Your verdict"} />
-                        <Mark done={!!j.draft_result} label="Drafts" />
-                        <Mark done={!!j.interview_result} label="Interview prep" />
-                        {notes > 0 && <span className="muted">{notes} note{notes > 1 ? "s" : ""}</span>}
-                      </div>
-                      {j.follow_up_at && (
-                        <div className="small" style={j.follow_up_at <= t ? { color: "var(--warn-ink)", fontWeight: 600 } : { color: "var(--muted)" }}>
-                          Follow up {fmtDay(j.follow_up_at)}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="jobrows">
+          <div className="jobrow jobrow-head" aria-hidden>
+            <span>Role</span>
+            <span>Why</span>
+            <span>Fit</span>
+            <span>Next step</span>
+            <span>Status</span>
+          </div>
+          <ul>
+          {shown.map((j) => {
+            const running = tasks.find((x) => x.status === "running" && x.jobId === j.id);
+            const why = reason(j);
+            const r = j.check_result;
+            return (
+              <li key={j.id}>
+              <JobLink job={j} onOpen={onOpen} className="jobrow">
+                <span className="jr-role">
+                  <span className="job-title clamp1" title={j.title ?? undefined}>{j.title || "Untitled role"}</span>
+                  <span className="muted small clamp1">{[j.company, fmtDate(j.created_at)].filter(Boolean).join(" · ")}</span>
+                </span>
+                <span className={`jr-why small clamp1${why.warn ? " warn-text" : ""}`} title={why.text}>
+                  {why.text}
+                </span>
+                <span className="jr-fit">{r && <FitBar counts={r.counts} />}</span>
+                <span className="jr-next">
+                  {running ? (
+                    <span className="small muted">
+                      <span className="spinner" /> Checking…
+                    </span>
+                  ) : (
+                    <NextBadge job={j} />
+                  )}
+                </span>
+                <span className="jr-status small">
+                  <StatusBadge status={j.status} />
+                  {j.follow_up_at && (j.status === "applied" || j.status === "interview") && (
+                    <span className={isDue(j) ? "warn-text" : "muted"}>{dueLabel(j.follow_up_at, t)}</span>
+                  )}
+                </span>
+              </JobLink>
+              </li>
+            );
+          })}
+          </ul>
         </div>
       )}
     </>
   );
 }
 
-function Mark({ done, label }: { done: boolean; label: string }) {
-  return (
-    <span className={done ? "mark done" : "mark"} title={done ? `${label}: done` : `${label}: not yet`}>
-      {done ? "✓" : "○"} {label.split(":")[0]}
-    </span>
-  );
-}
-
-function CvUsed({ job, cvs }: { job: Job; cvs: CvLite[] }) {
-  const gone = cvs.length > 0 && !cvs.some((c) => c.id === job.cv_id);
-  // A v4 report already names the CV to use, so the keyword hint is only for older reports.
-  const tip = job.check_result && !job.check_result.coverage && cvs.length ? suggestCv(job.check_result.extract.requirements, cvs, gone ? null : job.cv_id) : null;
-  return (
-    <div className="small">
-      <div>
-        {job.cv_name ?? "Your CV at the time"}
-        {gone && <span style={{ color: "var(--warn-ink)" }}> (since deleted)</span>}
-      </div>
-      {tip && (
-        <div title={`Quick keyword estimate: ${tip.cv.name} mentions ${tip.covered} of ${tip.total} requirements${tip.usedCovered !== null ? `, the CV used ${tip.usedCovered}` : ""}. Re-run the check for a real answer across all your CVs.`}>
-          <span style={{ color: "var(--accent-ink)", fontWeight: 600 }}>
-            {gone ? "Re-run with" : "Try"} {tip.cv.name}
-          </span>{" "}
-          <span className="muted">
-            {tip.covered}/{tip.total}
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Re-check several jobs, each with the CV that fits it best, one after another. */
-export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job[]; cvs: CvLite[]; hasMaster: boolean; onOpen: (id: string) => void; onRefresh?: () => void }) {
-  const [open, setOpen] = useState(false);
-  const plan = useMemo(() => planRechecks(jobs, cvs, hasMaster, PROMPT_VERSION), [jobs, cvs, hasMaster]);
+export function Recheck({ jobs, cvs, plan, onOpen, onRefresh, onClose }: { jobs: Job[]; cvs: CvLite[]; plan: RecheckPlan[]; onOpen: (id: string) => void; onRefresh?: () => void; onClose: () => void }) {
   const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
   type RunState = { ids: string[]; done: string[]; failed: Record<string, string>; before: Record<string, Verdict | null>; cv: Record<string, string | null>; stopped: boolean; taskOf?: Record<string, string> };
@@ -348,7 +281,6 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
   const [stop, setStop] = useState(false);
   const stopRef = useMemo(() => ({ v: false }), []);
   const byId = new Map(jobs.map((j) => [j.id, j]));
-  const due = plan.filter((p) => p.pick).length;
   const sel = (p: RecheckPlan) => (picked ? !!picked[p.jobId] : p.pick);
   // By default the check itself picks the CV (it looks at all of them); you can still force one.
   const cvOf = (p: RecheckPlan) => cvs.find((c) => c.id === choice[p.jobId]) ?? null;
@@ -407,38 +339,19 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
   }
 
   if (!plan.length) return null;
-  if (!open && !run)
-    return (
-      <div className="recheck-bar">
-        <span>
-          {due > 0 ? (
-            <>
-              <b>{due} job{due === 1 ? "" : "s"}</b> would likely change with your current CVs, Career Master or the latest fit check.
-            </>
-          ) : (
-            <>Your reports are up to date with your CVs, Career Master and the latest fit check.</>
-          )}
-        </span>
-        <button className="btn" onClick={() => setOpen(true)}>
-          Re-check with best CVs
-        </button>
-      </div>
-    );
-
   return (
     <div className="card recheck">
       <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
         <h2 style={{ margin: 0 }}>Re-check with best CVs</h2>
         {!running && (
-          <button className="linkish small" onClick={() => { setOpen(false); setRun(null); }}>
+          <button className="linkish small" onClick={() => { setRun(null); onClose(); }}>
             Close
           </button>
         )}
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        Each ticked job gets a full new fit check against all your CVs and your Career Master, and the check picks the CV that fits best (never
-        LinkedIn). To force a CV, choose it. Your notes stay; drafts are cleared, since they were written from the old report. Jobs run one at a time on
-        the server, about half a minute each: you can leave this page or close the tab, and Tasks shows progress.
+        Ticked jobs get a new fit check against all your CVs and your Career Master; the check picks the best CV unless you choose one. Notes stay, drafts
+        are cleared. About half a minute each, on the server: you can leave this page.
       </p>
       <div className="scroll">
         <table className="t">
@@ -491,7 +404,7 @@ export function Recheck({ jobs, cvs, hasMaster, onOpen, onRefresh }: { jobs: Job
                         {run.cv[p.jobId] ?? "Best fit, decided by the check"}
                         {st === "done" && j.check_result?.coverage && (
                           <div>
-                            <span className={`next n-${j.check_result.coverage.decision.kind}`}>{NEXT[j.check_result.coverage.decision.kind]}</span>{" "}
+                            <span className={`next n-${j.check_result.coverage.decision.kind}`}>{NEXT_LABEL[j.check_result.coverage.decision.kind]}</span>{" "}
                             <span className="muted">{j.cv_name}</span>
                           </div>
                         )}

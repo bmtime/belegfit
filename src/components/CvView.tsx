@@ -1,4 +1,5 @@
 "use client";
+import { PageHeader } from "./ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { numberCv } from "@/lib/grounding";
 import { isMissingSchema, MIGRATION_HINT } from "@/lib/runs";
@@ -133,38 +134,56 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
 
   return (
     <>
-      <div>
-        <h1>Your CVs</h1>
-        <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-          Keep one CV per kind of role, plus your general LinkedIn profile. You choose which one to use when you check a job, and a job page can compare them all.
-        </p>
-      </div>
+      <PageHeader
+        title="My CV"
+        sub="One CV per kind of role, plus your LinkedIn profile and your private Career Master. Every fit check looks at all of them."
+        actions={
+          <>
+            <input
+              ref={many}
+              type="file"
+              multiple
+              accept=".pdf,.docx,.txt,.md"
+              style={{ display: "none" }}
+              onChange={(e) => e.target.files?.length && uploadMany([...e.target.files])}
+            />
+            <button className="btn" onClick={() => many.current?.click()} title="Pick several PDF or Word files; each becomes a CV">
+              Upload several
+            </button>
+            <button className="btn primary" aria-pressed={selected === "new"} onClick={() => setSelected("new")}>
+              + New CV
+            </button>
+          </>
+        }
+      />
 
-      <div className="pipeline" role="tablist" aria-label="Your CVs">
-        <button role="tab" className="pill" aria-pressed={selected === "master"} aria-selected={selected === "master"} onClick={() => setSelected("master")} title="Your private full inventory, never used as a CV">
-          Career Master
-          <b>{master ? "private" : "add"}</b>
-        </button>
-        {cvs.map((c) => (
-          <button key={c.id} role="tab" className="pill" aria-pressed={selected === c.id} aria-selected={selected === c.id} onClick={() => setSelected(c.id)}>
-            {c.name}
-            {c.is_default && <b>default</b>}
+      <div className="doc-pick" role="tablist" aria-label="Your CVs">
+        <div className="doc-group">
+          <span className="doc-group-l">Private</span>
+          <button role="tab" className="pill" aria-pressed={selected === "master"} aria-selected={selected === "master"} onClick={() => setSelected("master")} title="Your private full inventory, never sent as a CV">
+            Career Master
+            {!master && <b>add</b>}
           </button>
-        ))}
-        <button className="pill" role="tab" aria-pressed={selected === "new"} aria-selected={selected === "new"} onClick={() => setSelected("new")}>
-          + New CV
-        </button>
-        <input
-          ref={many}
-          type="file"
-          multiple
-          accept=".pdf,.docx,.txt,.md"
-          style={{ display: "none" }}
-          onChange={(e) => e.target.files?.length && uploadMany([...e.target.files])}
-        />
-        <button className="pill" onClick={() => many.current?.click()} title="Pick several PDF or Word files; each becomes a CV">
-          Upload several
-        </button>
+        </div>
+        {(
+          [
+            ["CVs", cvs.filter((c) => !/tailored|linkedin/i.test(c.name))],
+            ["Tailored", cvs.filter((c) => /tailored/i.test(c.name))],
+            ["Reference", cvs.filter((c) => /linkedin/i.test(c.name) && !/tailored/i.test(c.name))],
+          ] as const
+        )
+          .filter(([, list]) => list.length)
+          .map(([label, list]) => (
+            <div key={label} className="doc-group">
+              <span className="doc-group-l">{label}</span>
+              {list.map((c) => (
+                <button key={c.id} role="tab" className="pill" aria-pressed={selected === c.id} aria-selected={selected === c.id} onClick={() => setSelected(c.id)}>
+                  {c.name.replace(/\s*\(tailored\)\s*$/i, "")}
+                  {c.is_default && <b title="Used when you don't choose one">default</b>}
+                </button>
+              ))}
+            </div>
+          ))}
       </div>
       {bulk && <div className="small" style={{ color: "var(--accent-ink)" }}>{bulk}</div>}
       {error && <div className="error">{error}</div>}
@@ -185,11 +204,11 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
           cv && (
             <>
               {!cv.is_default && (
-                <button className="btn" onClick={() => makeDefault(cv.id)}>
+                <button className="btn sm" onClick={() => makeDefault(cv.id)}>
                   Make default
                 </button>
               )}
-              <button className="btn" onClick={() => remove(cv.id)}>
+              <button className="btn sm danger" onClick={() => remove(cv.id)}>
                 Delete
               </button>
             </>
@@ -203,6 +222,7 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
       </>
       )}
 
+      {!cvs.some((c) => /linkedin/i.test(c.name)) && (
       <details className="card">
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Add your LinkedIn profile</summary>
         <b className="small">Quick: LinkedIn&apos;s PDF</b>
@@ -230,6 +250,7 @@ export function CvView({ onSaved }: { onSaved: () => void }) {
           It has all your skills, degree dates and certifications. The .zip is read in your browser: only the profile files are used, and your messages and connections never leave your device.
         </p>
       </details>
+      )}
     </>
   );
 }
@@ -374,7 +395,8 @@ function CvEditor({
   const unsaved = text !== initialText || name !== initialName;
 
   const toggle = (
-    <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+    <div className="toolbar">
+      <div className="toolbar-left">
       <div className="seg-tabs" role="group" aria-label="View or edit this CV">
         <button aria-pressed={mode === "view"} onClick={() => setMode("view")} disabled={!text.trim()}>
           View
@@ -384,11 +406,16 @@ function CvEditor({
         </button>
       </div>
       {mode === "view" && (
-        <label style={{ flexDirection: "row", alignItems: "center", gap: 8, fontWeight: 400 }} className="small">
+        <label style={{ flexDirection: "row", alignItems: "center", gap: 8, fontWeight: 400 }} className="small" title="The line numbers fit reports point to">
           <input type="checkbox" checked={showLines} onChange={(e) => setShowLines(e.target.checked)} />
-          Show line numbers (the ones fit reports point to)
+          Line numbers
         </label>
       )}
+      </div>
+      <div className="toolbar-right">
+        {mode === "view" && status && <span className="muted small">{status}</span>}
+        {extra}
+      </div>
     </div>
   );
 
@@ -401,14 +428,8 @@ function CvEditor({
         <WordingCheck text={text} rules={rules ?? null} />
         {sources && <SourceCheck text={text} sources={sources} />}
         <CvPreview text={text} cvName={name} showLines={showLines} />
-        <div className="btns" style={{ alignItems: "center" }}>
-          {extra}
-          <span className="muted small">
-            {numberCv(text).length} lines · {status}
-          </span>
-        </div>
         <p className="muted small" style={{ margin: 0 }}>
-          This view only rearranges your own lines. If a heading or date is grouped oddly, put it on its own line in Edit.
+          {numberCv(text).length} lines. This view only rearranges your own lines: if a heading or date is grouped oddly, put it on its own line in Edit.
         </p>
       </>
     );
@@ -459,7 +480,6 @@ function CvEditor({
         <button className="btn primary" onClick={save} disabled={!!busy || !unsaved || !text.trim()}>
           {busy === "save" ? "Saving…" : isNew ? "Save new CV" : "Save CV"}
         </button>
-        {extra}
         <span className="muted small">
           {numberCv(text).length} lines · {unsaved ? "Not saved yet" : status}
         </span>
@@ -480,7 +500,7 @@ function LegacyCv({ onSaved }: { onSaved: () => void }) {
   return (
     <>
       <div>
-        <h1>Your CV</h1>
+        <h1>My CV</h1>
         <p className="muted small" style={{ margin: "6px 0 0", maxWidth: 760 }}>
           To keep several CVs, {MIGRATION_HINT.charAt(0).toLowerCase() + MIGRATION_HINT.slice(1)}
         </p>
@@ -538,7 +558,7 @@ function SourceCheck({ text, sources }: { text: string; sources: string[] }) {
 /** Download this CV as Word or PDF in a template, and open the original file you uploaded. */
 export function Downloads({ text, cvName, file, onFileSaved }: { text: string; cvName: string; file: { id: string; path: string | null; name: string | null; supported: boolean } | null; onFileSaved?: () => void }) {
   const [tpl, setTpl] = useState<TemplateId>("modern");
-  const [preview, setPreview] = useState(true);
+  const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const attach = useRef<HTMLInputElement>(null);
@@ -589,7 +609,7 @@ export function Downloads({ text, cvName, file, onFileSaved }: { text: string; c
   return (
     <div className="card downloads">
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <b style={{ marginRight: 4 }}>Review and download</b>
+        <b style={{ marginRight: 4 }}>Download</b>
         <div className="tpl-pick" role="radiogroup" aria-label="Template">
           {TEMPLATES.map((t) => (
             <button key={t.id} role="radio" aria-checked={tpl === t.id} className={tpl === t.id ? "pill on" : "pill"} title={t.hint} onClick={() => { setTpl(t.id); setPreview(true); }}>
@@ -614,7 +634,7 @@ export function Downloads({ text, cvName, file, onFileSaved }: { text: string; c
         <button className="btn primary" disabled={!!busy} onClick={word}>
           {busy === "word" ? "Making…" : "Word (.docx)"}
         </button>
-        <button className="btn primary" onClick={pdf} title="Opens a print-ready page: choose Save as PDF">
+        <button className="btn" onClick={pdf} title="Opens a print-ready page: choose Save as PDF">
           PDF
         </button>
       </div>
