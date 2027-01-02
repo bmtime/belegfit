@@ -1,15 +1,16 @@
 "use client";
+import { sameAd } from "@/lib/duplicates";
 import { PageHeader } from "./ui";
 import { useEffect, useRef, useState } from "react";
 import { findUrl } from "@/lib/extract-ad";
 import { supabase } from "@/lib/supabase-client";
 import type { Job } from "@/lib/types";
-import { callApi, callJson } from "./api";
+import { callApi, callJson, fmtDate } from "./api";
 import { enqueue, queueAvailable, track } from "./tasks";
 
 export type Incoming = { text?: string; url?: string; from: "share" | "bookmark" };
 
-export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; incoming: Incoming | null }) {
+export function CheckView({ onDone, incoming, jobs = [], onOpen }: { onDone: (job: Job) => void; incoming: Incoming | null; jobs?: Job[]; onOpen?: (id: string) => void }) {
   const [ad, setAd] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState<"" | "check" | "fetch">("");
@@ -84,6 +85,9 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
     }
   }
 
+  // The same ad under another link (/en-US/, ?source=LinkedIn) is the same ad.
+  const already = sameAd(jobs, url);
+
   async function check() {
     const link = url.trim() || findUrl(ad) || "";
     if (!link && !window.confirm("No link to the ad. Without it you may not find the ad again to apply. Check anyway? You can add the link on the report later.")) return;
@@ -155,9 +159,22 @@ export function CheckView({ onDone, incoming }: { onDone: (job: Job) => void; in
           </label>
         )}
           <button className="btn primary" onClick={check} disabled={!!busy || ad.trim().length < 20}>
-            {busy === "check" ? "Adding…" : "Check fit"}
+            {busy === "check" ? "Adding…" : already ? "Check again anyway" : "Check fit"}
           </button>
         </div>
+        {already && (
+          <div className="panel-warn small dup-bar">
+            <span>
+              <b>You already checked this ad</b> on {fmtDate(already.created_at)}: {already.title || "Untitled role"}
+              {already.company ? ` at ${already.company}` : ""}. Checking again makes a second copy.
+            </span>
+            {onOpen && (
+              <button className="btn sm" onClick={() => onOpen(already.id)}>
+                Open it
+              </button>
+            )}
+          </div>
+        )}
         {queued.length > 0 && (
           <div className="panel-info small" style={{ alignItems: "flex-start", flexDirection: "column", gap: 4 }}>
             <b>Added to your queue: {queued[0]}</b>

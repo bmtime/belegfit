@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabase-client";
 import type { Job, JobStatus } from "@/lib/types";
 import { callApi, fmtDate, today } from "./api";
 import { cancelTasks, enqueue, queueAvailable, track, useTasks } from "./tasks";
+import { DuplicatesPanel } from "./Duplicates";
 import { Empty, FitBar, JobLink, NEXT_LABEL, NextBadge, PageHeader, StatusBadge } from "./ui";
 
 type Verdict = "apply" | "stretch" | "skip";
@@ -140,6 +141,8 @@ export function JobsView({ jobs, onOpen, onRefresh, onNew }: { jobs: Job[]; onOp
           </>
         }
       />
+
+      <DuplicatesPanel jobs={jobs} onOpen={onOpen} onChanged={onRefresh} />
 
       {recheck && plan.length > 0 && <Recheck jobs={jobs} cvs={cvs} plan={plan} onOpen={onOpen} onRefresh={onRefresh} onClose={() => setRecheck(false)} />}
 

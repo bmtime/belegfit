@@ -14,6 +14,7 @@ import type { JobFeedback, Lint, MasterHint, MatchStatus, RowFeedback, TailorRes
 import { STATUSES, type Job, type Run } from "@/lib/types";
 import { AdjustPreview } from "./AdjustPreview";
 import { AddToMaster } from "./AddToMaster";
+import { DuplicateNotice } from "./Duplicates";
 import { addDays, callApi, callJson, deleteJob, fmtDate, today, totalMs, updateJob } from "./api";
 import { enqueue, queueAvailable, retryTask, track, useLastDone, useRunning, useTasks } from "./tasks";
 
@@ -28,7 +29,24 @@ const JOB_TABS: [JobTab, string][] = [
   ["ad", "Ad and history"],
 ];
 
-export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Run[]; onChange: (j: Job) => void; onDeleted: () => void }) {
+export function JobView({
+  job,
+  runs,
+  onChange,
+  onDeleted,
+  allJobs,
+  onOpenJob,
+  onRefresh,
+}: {
+  job: Job;
+  runs: Run[];
+  onChange: (j: Job) => void;
+  onDeleted: () => void;
+  /** Your other jobs, to spot this one saved twice. */
+  allJobs?: Job[];
+  onOpenJob?: (id: string) => void;
+  onRefresh?: () => void;
+}) {
   const r = job.check_result;
   const [localBusy, setBusy] = useState<"" | "rerun" | "draft" | "interview" | "compare" | "reassess">("");
   // Still running from before you left the page? Keep its button busy.
@@ -194,6 +212,10 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         <div className="panel-info small">
           <span className="spinner" /> {lastTask.label} {lastTask.status === "queued" ? "is waiting its turn" : "is running"} on the server. You can leave this page; it updates by itself when done.
         </div>
+      )}
+
+      {allJobs && onOpenJob && (
+        <DuplicateNotice job={job} jobs={allJobs} onOpen={onOpenJob} onRemoved={onDeleted} onChanged={() => onRefresh?.()} />
       )}
 
       {r.injection && r.injection.length > 0 && (

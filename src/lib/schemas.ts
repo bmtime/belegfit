@@ -172,6 +172,8 @@ export type JobFeedback = {
   rows: Record<string, RowFeedback>;
   /** CVs tailored for this job. They count only in this job's checks. */
   tailored_cv_ids?: string[];
+  /** Jobs you said are not the same job as this one, so they aren't flagged as duplicates. */
+  distinct_from?: string[];
   /** A second verdict that takes your notes into account. The agent's own verdict is kept for evals. */
   reassessed?: {
     verdict: Verdict;

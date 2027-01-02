@@ -640,3 +640,12 @@ input[type="number"] { width: 100%; border: 1px solid var(--field-line); border-
 .master-add { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--accent-line); border-radius: 10px; background: var(--accent-bg); }
 .master-add select { font-size: 15px; }
 .history-ask { justify-content: flex-start; text-align: left; }
+/* Duplicates */
+.dup-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; text-align: left; }
+.dup-group { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--warn-line); }
+.dup-group:first-of-type { border-top: 0; }
+.dup-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 6px 0; }
+.dup-main { flex: 1 1 320px; display: flex; flex-direction: column; min-width: 0; }
+.dup-main .job-title { text-align: left; }
+.dup-group > .linkish { align-self: flex-start; }
+.panel-warn.dup-bar, .panel-warn.history-ask { flex-direction: row; align-items: center; text-align: left; }

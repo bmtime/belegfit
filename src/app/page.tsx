@@ -204,6 +204,8 @@ export default function Home() {
         {view === "check" && (
           <CheckView
             incoming={incoming}
+            jobs={jobs}
+            onOpen={open}
             onDone={(j) => {
               upsertJob(j);
               // Only jump to the report if you're still waiting on this page.
@@ -223,6 +225,9 @@ export default function Home() {
               job={job}
               runs={runs.filter((r) => r.job_id === job.id)}
               onChange={upsertJob}
+              allJobs={jobs}
+              onOpenJob={open}
+              onRefresh={refresh}
               onDeleted={() => {
                 setJobs((js) => js.filter((x) => x.id !== job.id));
                 go("jobs", null, { replace: true });

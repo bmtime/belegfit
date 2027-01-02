@@ -289,7 +289,9 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
                           <span className="muted small clamp1">{[f.company, f.location, fmtDate(f.posted_at ?? f.first_seen_at)].filter(Boolean).join(" · ")}</span>
                         </span>
                         <span className="jr-why small clamp1" title={matched.join(", ")}>
-                          {matched.length ? `Your material mentions ${matched.slice(0, 4).join(", ")}` : f.language && f.language !== "en" ? `Ad in ${f.language}` : "No specific terms found"}
+                          {job && job.created_at < f.first_seen_at
+                            ? `Already in your Jobs, saved ${fmtDate(job.created_at)}: not checked again`
+                            : matched.length ? `Your material mentions ${matched.slice(0, 4).join(", ")}` : f.language && f.language !== "en" ? `Ad in ${f.language}` : "No specific terms found"}
                         </span>
                         <span className="jr-fit">{f.score !== null && <span className="quick" title="Share of the ad's specific terms (tools, skills, names) that your CVs or Master mention. A rough ranking, not a fit check.">~{Math.round(f.score * 100)}%</span>}</span>
                         <span className="jr-next">
