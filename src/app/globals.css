@@ -608,3 +608,14 @@ input[type="number"] { width: 100%; border: 1px solid var(--field-line); border-
   .jobrow.inbox-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "role next" "why why" "fit status"; }
 }
 .linkish.muted-link { color: var(--muted); } .linkish.muted-link:hover { color: var(--ink); }
+/* Row actions (Show in ad, Add a note): quiet until you point at the row; always there on touch screens */
+@media (hover: hover) {
+  .t tbody tr .row-action { opacity: 0; transition: opacity .12s; }
+  .t tbody tr:hover .row-action, .t tbody tr:focus-within .row-action, .row-action:focus-visible { opacity: 1; }
+}
+/* On a phone the report tabs come first; verdict and tracking follow */
+@media (max-width: 860px) { .job-body > .main { order: -1; } }
+.usage-days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.usage-days li { display: grid; grid-template-columns: 64px minmax(0, 1fr) 190px; gap: 10px; align-items: center; }
+.usage-bar { display: block; height: 8px; border-radius: 4px; background: var(--accent); opacity: .8; }
+@media (max-width: 600px) { .usage-days li { grid-template-columns: 56px minmax(0, 1fr); } .usage-days li > span:last-child { grid-column: 2; } }

@@ -211,7 +211,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
         }}
       />
 
-      <div className="row">
+      <div className="row job-body">
         <div className="side">
           <div className="card">
             <div className="label">Agent&apos;s verdict</div>
@@ -322,7 +322,7 @@ export function JobView({ job, runs, onChange, onDeleted }: { job: Job; runs: Ru
                         {q.level ? <span className="muted"> ({q.level})</span> : null}
                         <div>
                           {spans.get(q.id) ? (
-                            <button type="button" className="linkish small" onClick={() => openInAd(q.id)}>
+                            <button type="button" className="linkish small row-action" onClick={() => openInAd(q.id)}>
                               Show in ad
                             </button>
                           ) : (
@@ -780,7 +780,7 @@ function RowNote({
   if (!current) {
     return (
       <div style={{ marginTop: 6 }}>
-        <button className="linkish small" disabled={disabled} onClick={() => setEditing(true)}>
+        <button className="linkish small row-action" disabled={disabled} onClick={() => setEditing(true)}>
           + Add a note
         </button>
       </div>
