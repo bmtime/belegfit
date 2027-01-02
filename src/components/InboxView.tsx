@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { adForCheck } from "@/lib/job-search";
+import { adForCheck, suggestRoles } from "@/lib/job-search";
 import { detectSource, type JobSource } from "@/lib/job-sources";
 import { isMissingSchema } from "@/lib/runs";
 import { supabase } from "@/lib/supabase-client";
@@ -18,7 +18,7 @@ type Found = {
   url: string | null;
   posted_at: string | null;
   score: number | null;
-  reasons: { matched: string[]; missing: string[] } | null;
+  reasons: { matched: string[]; missing: string[]; partial?: boolean } | null;
   status: "new" | "checking" | "saved" | "dismissed";
   job_id: string | null;
   first_seen_at: string;
@@ -85,6 +85,12 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
   const [settings, setSettings] = useState(!!startWithSettings);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [adzunaReady, setAdzunaReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    callJson<{ adzuna: boolean }>("/api/search/status", {})
+      .then((r) => setAdzunaReady(r.adzuna))
+      .catch(() => setAdzunaReady(null));
+  }, []);
   const tasks = useTasks();
   const searching = tasks.some((t) => t.kind === "search" && (t.status === "queued" || t.status === "running"));
 
@@ -142,9 +148,18 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
     setBusyId(f.id);
     setError("");
     try {
-      const { data, error } = await supabase().from("found_jobs").select("ad").eq("id", f.id).single();
+      const { data, error } = await supabase().from("found_jobs").select("ad, reasons").eq("id", f.id).single();
       if (error) throw new Error(error.message);
-      const ad = adForCheck({ title: f.title, company: f.company, location: f.location, ad: (data?.ad as string | null) ?? "" });
+      let text = (data?.ad as string | null) ?? "";
+      // An excerpt (Adzuna): read the full ad from its page first, as Check a job does with a link.
+      if ((data?.reasons as Found["reasons"])?.partial && f.url) {
+        try {
+          text = (await callJson<{ text: string }>("/api/fetch-ad", { url: f.url })).text;
+        } catch {
+          throw new Error("This ad's page couldn't be read. Open it, copy the ad's text and paste it in Check a job.");
+        }
+      }
+      const ad = adForCheck({ title: f.title, company: f.company, location: f.location, ad: text });
       if (ad.length < 200) throw new Error("The board gave no text for this ad. Open it, copy the text and use Check a job.");
       const payload = { ad, url: f.url ?? undefined, foundId: f.id };
       if (queueAvailable()) await enqueue([{ kind: "check", label: "Fit check", detail: `${f.title}${f.company ? ` · ${f.company}` : ""}`, payload }]);
@@ -174,12 +189,13 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
         sub={
           search ? (
             <>
-              New ads from {search.sources.length} employer{search.sources.length === 1 ? "" : "s"} you follow, ranked against your CVs and Career Master. The best {search.daily_checks} a day get a full fit
-              check by themselves.{" "}
-              {search.last_run_at ? `Last searched ${ago(search.last_run_at)}.` : "Not searched yet."}
+              New ads for {search.keywords.length ? `the ${search.keywords.length} roles you look for` : "any role"}
+              {search.sources.some((x) => x.kind === "adzuna") ? " across Switzerland" : ""}
+              {search.sources.filter((x) => x.kind !== "adzuna").length ? `${search.sources.some((x) => x.kind === "adzuna") ? ", plus" : " from"} ${search.sources.filter((x) => x.kind !== "adzuna").length} employers you follow` : ""}, ranked against your CVs and
+              Career Master. {search.last_run_at ? `Last searched ${ago(search.last_run_at)}.` : "Not searched yet."}
             </>
           ) : (
-            "Follow employers' job boards: new ads land here, ranked against your CVs, and the best few get a fit check by themselves."
+            "Search by role: new ads for the roles that fit your profile land here, ranked against your CVs and Career Master."
           )
         }
         actions={
@@ -188,7 +204,7 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
               Search settings
             </button>
             {search && (
-              <button className="btn primary" disabled={searching || !search.sources.length} onClick={runNow}>
+              <button className="btn primary" disabled={searching || !search.sources.length} onClick={runNow} title={!search.sources.length ? "Choose where to search in Search settings" : undefined}>
                 {searching ? (
                   <>
                     <span className="spinner" /> Searching…
@@ -207,6 +223,8 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
         <SearchSettings
           initial={search ?? DEFAULT_SEARCH}
           isNew={!search}
+          jobs={jobs}
+          adzunaReady={adzunaReady}
           onSaved={async (runAfter) => {
             setSettings(false);
             await load();
@@ -215,11 +233,32 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
         />
       )}
 
-      {last && last.sources.some((s) => s.error) && (
+      {search?.sources.some((x) => x.kind === "adzuna") && adzunaReady === false && (
+        <div className="panel-info small setup-card">
+          <b>To search all companies, Belegfit needs a free Adzuna key.</b>
+          <ol className="tight">
+            <li>
+              Register at{" "}
+              <a href="https://developer.adzuna.com/signup" target="_blank" rel="noreferrer">
+                developer.adzuna.com
+              </a>{" "}
+              (free, no payment details). You get an app ID and an app key.
+            </li>
+            <li>
+              In Vercel: your project → Settings → Environment Variables, add <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code>. Mark the key
+              Sensitive.
+            </li>
+            <li>Redeploy, then click Search now.</li>
+          </ol>
+          <span className="muted">Until then, only the employers you follow are searched. Keep the key out of chats and files.</span>
+        </div>
+      )}
+
+      {last && last.sources.some((s) => s.error && !/adzuna key/i.test(s.error)) && (
         <div className="panel-warn small">
           <b>Some boards couldn&apos;t be read last time:</b>{" "}
           {last.sources
-            .filter((s) => s.error)
+            .filter((s) => s.error && !/adzuna key/i.test(s.error))
             .map((s) => `${s.company}: ${s.error}`)
             .join("; ")}
           . Check them in Search settings.
@@ -287,6 +326,7 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
                             <span className="job-title clamp1">{f.title}</span>
                           )}
                           <span className="muted small clamp1">{[f.company, f.location, fmtDate(f.posted_at ?? f.first_seen_at)].filter(Boolean).join(" · ")}</span>
+                          {f.source === "adzuna" && <span className="attr small">Jobs by Adzuna</span>}
                         </span>
                         <span className="jr-why small clamp1" title={matched.join(", ")}>
                           {job && job.created_at < f.first_seen_at
@@ -346,14 +386,31 @@ const list = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-function SearchSettings({ initial, isNew, onSaved }: { initial: Search; isNew: boolean; onSaved: (runAfter: boolean) => void }) {
+function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initial: Search; isNew: boolean; onSaved: (runAfter: boolean) => void; jobs: Job[]; adzunaReady: boolean | null }) {
   const [keywords, setKeywords] = useState(initial.keywords.join(", "));
   const [exclude, setExclude] = useState(initial.exclude.join(", "));
   const [places, setPlaces] = useState(initial.places.join(", "));
   const [remote, setRemote] = useState(initial.remote_ok);
   const [english, setEnglish] = useState(initial.languages.length === 1 && initial.languages[0] === "en");
   const [daily, setDaily] = useState(initial.daily_checks);
-  const [sources, setSources] = useState<JobSource[]>(initial.sources);
+  const [sources, setSources] = useState<JobSource[]>(initial.sources.filter((x) => x.kind !== "adzuna"));
+  const [allCompanies, setAllCompanies] = useState(isNew || initial.sources.some((x) => x.kind === "adzuna"));
+  const [profile, setProfile] = useState<{ cvs: string[]; bestFor: string[] } | null>(null);
+  useEffect(() => {
+    const sb = supabase();
+    Promise.all([sb.from("cvs").select("name"), sb.from("career_master").select("data").maybeSingle()]).then(([c, m]) => {
+      const items = ((m.data?.data as { master?: { items?: { bestFor?: string[] }[] } } | null)?.master?.items ?? []) as { bestFor?: string[] }[];
+      setProfile({ cvs: ((c.data ?? []) as { name: string }[]).map((x) => x.name), bestFor: items.flatMap((i) => i.bestFor ?? []) });
+    });
+  }, []);
+  const suggestions = profile
+    ? suggestRoles(
+        profile.cvs,
+        profile.bestFor,
+        jobs.filter((j) => ["send", "adjust"].includes(j.check_result?.coverage?.decision.kind ?? "")).map((j) => j.title ?? ""),
+        list(keywords),
+      )
+    : [];
   const [link, setLink] = useState("");
   const [company, setCompany] = useState("");
   const [msg, setMsg] = useState("");
@@ -385,7 +442,7 @@ function SearchSettings({ initial, isNew, onSaved }: { initial: Search; isNew: b
       places: list(places),
       remote_ok: remote,
       languages: english ? ["en"] : [],
-      sources,
+      sources: [...(allCompanies ? [{ kind: "adzuna" as const, board: "ch", company: "All companies (Adzuna)" }] : []), ...sources],
       daily_checks: Math.max(0, Math.min(20, Math.round(daily))),
       updated_at: new Date().toISOString(),
     };
@@ -397,13 +454,23 @@ function SearchSettings({ initial, isNew, onSaved }: { initial: Search; isNew: b
   }
 
   return (
-    <Section title="Search settings" sub="Only employers' own job boards are read. LinkedIn, jobs.ch and similar boards don't allow automatic reading.">
+    <Section title="Search settings" sub="Search by role, then see who's hiring. LinkedIn, jobs.ch and similar boards don't allow automatic reading, so they aren't used.">
       <div className="form-grid">
-        <label>
-          Titles to look for
+        <label className="span-2">
+          Roles to look for
           <input type="text" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="product owner, AI engineer" />
-          <span className="hint">Comma-separated. A job&apos;s title must contain one of them.</span>
+          <span className="hint">Comma-separated. A job&apos;s title must contain one of them, whatever the company.</span>
         </label>
+        {suggestions.length > 0 && (
+          <div className="span-2 suggest">
+            <span className="hint">From your CVs, Career Master and the jobs worth sending:</span>
+            {suggestions.map((t) => (
+              <button key={t} type="button" className="pill" onClick={() => setKeywords((k) => [...list(k), t].join(", "))}>
+                + {t}
+              </button>
+            ))}
+          </div>
+        )}
         <label>
           Leave out titles with
           <input type="text" value={exclude} onChange={(e) => setExclude(e.target.value)} placeholder="intern, junior" />
@@ -428,7 +495,25 @@ function SearchSettings({ initial, isNew, onSaved }: { initial: Search; isNew: b
         </label>
       </div>
 
-      <div className="label">Employers you follow ({sources.length})</div>
+      <div className="label">Where to search</div>
+      <label className="inline-field" style={{ fontWeight: 400, alignItems: "flex-start" }}>
+        <input type="checkbox" checked={allCompanies} onChange={(e) => setAllCompanies(e.target.checked)} style={{ marginTop: 4 }} />
+        <span>
+          <b>All companies in Switzerland</b>, through Adzuna, which collects ads from many job sites.{" "}
+          {adzunaReady === true ? (
+            <span className="ok-text">Ready.</span>
+          ) : adzunaReady === false ? (
+            <span className="warn-text">Needs a free Adzuna key: the steps show in the inbox after you save.</span>
+          ) : null}
+          <span className="hint" style={{ display: "block" }}>
+            Adzuna gives an excerpt of each ad: those ads are ranked on it, and read in full when you click Check fit.
+          </span>
+        </span>
+      </label>
+      <div className="label" style={{ marginTop: 4 }}>
+        Employers you follow, optional ({sources.length})
+      </div>
+      <span className="hint">Their own job boards give the full ad, so the best of these get a fit check by themselves each day.</span>
       {sources.length > 0 && (
         <ul className="joblist">
           {sources.map((s, i) => (

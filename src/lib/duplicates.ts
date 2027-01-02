@@ -25,13 +25,16 @@ const titleWords = (t: string | null | undefined) =>
     .join(" ");
 const companyWord = (c: string | null | undefined) => normalize(c ?? "").split(" ")[0] ?? "";
 
+/** First word of the company and the words of the title: "hamilton|product lead smart service platform". */
+export const looseJobKey = (company: string | null | undefined, title: string | null | undefined) => `${companyWord(company)}|${titleWords(title)}`;
+
 function keys(j: DupJob): string[] {
   const k: string[] = [];
   if (j.url) {
     k.push(`u:${adUrlKey(j.url)}`);
     if (titleWords(j.title)) k.push(`t:${titleKey(j.url, j.title)}`);
   }
-  if (companyWord(j.company) && titleWords(j.title)) k.push(`c:${companyWord(j.company)}|${titleWords(j.title)}`);
+  if (companyWord(j.company) && titleWords(j.title)) k.push(`c:${looseJobKey(j.company, j.title)}`);
   return k;
 }
 

@@ -170,3 +170,33 @@ describe("finding jobs you already have", () => {
     expect(titleKey("https://juliusbaer.wd3.myworkdayjobs.com/x", "Platform Owner 100% (f/m/d)")).not.toBe(titleKey("https://other.com/x", "Platform Owner 100% (f/m/d)"));
   });
 });
+
+import { suggestRoles } from "@/lib/job-search";
+describe("suggestRoles", () => {
+  it("turns your CV names, Best for lines and good jobs into clean role titles", () => {
+    expect(
+      suggestRoles(
+        ["AI Engineer", "Technical Product Owner", "LinkedIn", "Scientific AI Platform Expert (tailored)"],
+        ["AI engineer", "Product owner"],
+        ["Senior Product Manager (Healthcare)", "Platform Owner 100% (f/m/d)", "Applied AI Engineer – Zurich"],
+        ["product owner"],
+      ),
+    ).toEqual(["ai engineer", "technical product owner", "product manager", "platform owner", "applied ai engineer"]);
+  });
+});
+
+describe("Adzuna", () => {
+  it("searches once per role, marks ads as excerpts, and asks for a key when there is none", async () => {
+    const urls: string[] = [];
+    const f: Fetcher = async (url) => {
+      urls.push(url);
+      return json({ results: [{ id: 42, title: "<strong>Product Owner</strong> AI", description: "Own the backlog&hellip;", redirect_url: "https://www.adzuna.ch/land/ad/42", created: "2027-01-01T00:00:00Z", company: { display_name: "Acme AG" }, location: { display_name: "Zürich" } }] });
+    };
+    const ads = await readSource(f, { kind: "adzuna", board: "ch", company: "All companies (Adzuna)" }, ["product owner", "ai engineer"], { adzuna: { id: "i", key: "k" } });
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("/jobs/ch/search/1?");
+    expect(urls[0]).toContain("what_phrase=product+owner");
+    expect(ads).toEqual([expect.objectContaining({ source: "adzuna", source_id: "ch:42", title: "Product Owner AI", company: "Acme AG", location: "Zürich", text: "Own the backlog…", partial: true })]);
+    await expect(readSource(f, { kind: "adzuna", board: "ch", company: "x" }, ["a"])).rejects.toThrow(/Adzuna key/);
+  });
+});

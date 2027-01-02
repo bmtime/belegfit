@@ -9,7 +9,8 @@ export const maxDuration = 300;
 export async function POST(req: Request) {
   try {
     const { db, user } = await userClient(req);
-    const summary = await runSearch(db, user.id, fetch).catch((e: Error) => {
+    const adzuna = process.env.ADZUNA_APP_ID && process.env.ADZUNA_APP_KEY ? { id: process.env.ADZUNA_APP_ID, key: process.env.ADZUNA_APP_KEY } : undefined;
+    const summary = await runSearch(db, user.id, fetch, { adzuna }).catch((e: Error) => {
       throw new HttpError(400, e.message);
     });
     // The fit checks it queued run after this answer, one at a time. Inside the queue, the

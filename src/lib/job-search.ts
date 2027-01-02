@@ -120,3 +120,30 @@ export function titleKey(u: string, title: string | null | undefined): string {
     .join(" ");
   return `${host}|${words}`;
 }
+
+/**
+ * Role titles your own material points to: the names of your CVs (one per kind of role), the
+ * "Best for" lines in your Career Master, and the titles of jobs Belegfit said to send or adjust.
+ * Seniority, percentages and "(f/m/d)" are dropped; titles you already search for are left out.
+ */
+export function suggestRoles(cvNames: string[], bestFor: string[], goodJobTitles: string[], have: string[]): string[] {
+  const clean = (t: string) =>
+    t
+      .replace(/\(.*?\)/g, " ")
+      .replace(/\b(senior|sr|junior|jr|principal|staff)\b\.?/gi, " ")
+      .replace(/\d+\s*(-\s*\d+)?\s*%/g, " ")
+      .replace(/\b[fmwd]\s*\/\s*[fmwd](\s*\/\s*[fmwd])?\b/gi, " ")
+      .replace(/\s+[-–|,:].*$/, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  const seen = new Set(have.map((h) => h.trim().toLowerCase()));
+  const out: string[] = [];
+  for (const raw of [...cvNames.filter((n) => !/linkedin|tailored/i.test(n)), ...bestFor, ...goodJobTitles]) {
+    const t = clean(raw);
+    if (t.length < 4 || t.split(" ").length > 4 || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out.slice(0, 12);
+}

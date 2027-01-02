@@ -7,10 +7,10 @@
  * LinkedIn, jobs.ch and similar boards are not read: their terms forbid automated access.
  */
 
-export type SourceKind = "greenhouse" | "lever" | "ashby" | "workday";
+export type SourceKind = "greenhouse" | "lever" | "ashby" | "workday" | "adzuna";
 export type JobSource = {
   kind: SourceKind;
-  /** greenhouse/ashby: the board name; lever: the site slug; workday: "host/tenant/site", e.g. "nvidia.wd5.myworkdayjobs.com/nvidia/NVIDIAExternalCareerSite". */
+  /** greenhouse/ashby: the board name; lever: the site slug; workday: "host/tenant/site", e.g. "nvidia.wd5.myworkdayjobs.com/nvidia/NVIDIAExternalCareerSite"; adzuna: the country code, e.g. "ch". */
   board: string;
   company: string;
 };
@@ -25,6 +25,8 @@ export type FoundAd = {
   /** The ad as plain text, when the board gives it in the list (else filled later by `details`). */
   text: string;
   remote: boolean;
+  /** True when `text` is only an excerpt (Adzuna): the full ad has to be read from its page before a fit check. */
+  partial?: boolean;
 };
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -170,7 +172,36 @@ export async function workdayDetails(f: Fetcher, board: string, ad: FoundAd): Pr
   };
 }
 
-export async function readSource(f: Fetcher, s: JobSource, keywords: string[]): Promise<FoundAd[]> {
+// ---------------------------------------------------------------- Adzuna (all companies)
+type AdzunaJob = { id: string | number; title: string; description?: string; redirect_url: string; created?: string; company?: { display_name?: string }; location?: { display_name?: string; area?: string[] } };
+export type AdzunaKeys = { id: string; key: string };
+
+/**
+ * Adzuna collects ads from many sites. Its API is searched by role, one request per title, for
+ * ads of the last 30 days. It returns an excerpt of each ad, so these ads are marked partial.
+ * Its terms ask for "Jobs by Adzuna" next to every ad shown, and for its own links.
+ */
+async function readAdzuna(f: Fetcher, s: JobSource, keywords: string[], keys?: AdzunaKeys): Promise<FoundAd[]> {
+  if (!keys?.id || !keys?.key) throw new Error("needs an Adzuna key (ADZUNA_APP_ID and ADZUNA_APP_KEY in Vercel)");
+  const country = /^[a-z]{2}$/.test(s.board) ? s.board : "ch";
+  const seen = new Map<string, FoundAd>();
+  for (const what of keywords.slice(0, 10)) {
+    const q = new URLSearchParams({ app_id: keys.id, app_key: keys.key, what_phrase: what, results_per_page: "50", max_days_old: "30", sort_by: "date", "content-type": "application/json" });
+    const d = await getJson<{ results?: AdzunaJob[] }>(f, `https://api.adzuna.com/v1/api/jobs/${country}/search/1?${q}`);
+    for (const j of d.results ?? []) {
+      const id = String(j.id);
+      if (seen.has(id)) continue;
+      const location = j.location?.display_name ?? (j.location?.area ?? []).slice(-1)[0] ?? "";
+      const title = htmlToText(j.title);
+      const text = j.description ? htmlToText(j.description) : "";
+      seen.set(id, { source: "adzuna", source_id: `${country}:${id}`, company: j.company?.display_name ?? "", title, location, url: j.redirect_url, posted_at: j.created ?? null, text, remote: isRemote(location, title, text), partial: true });
+    }
+  }
+  return [...seen.values()];
+}
+
+export async function readSource(f: Fetcher, s: JobSource, keywords: string[], opts: { adzuna?: AdzunaKeys } = {}): Promise<FoundAd[]> {
+  if (s.kind === "adzuna") return readAdzuna(f, s, keywords, opts.adzuna);
   if (s.kind === "greenhouse") return readGreenhouse(f, s);
   if (s.kind === "lever") return readLever(f, s);
   if (s.kind === "ashby") return readAshby(f, s);
