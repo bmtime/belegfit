@@ -808,11 +808,14 @@ function AlertImport({ onDone, onClose }: { onDone: () => void; onClose: () => v
 
 const GMAIL_QUERY = "{from:jobalerts-noreply@linkedin.com from:jobs-noreply@linkedin.com from:indeed.com from:jobs.ch} newer_than:14d -label:belegfit-sent";
 
-export function gmailScript(url: string, key: string): string {
-  return `// Belegfit: sends your job alert emails to your Job inbox. Runs every hour once you run setup().
+export type Every = "hour" | "day" | "week";
+export function gmailScript(url: string, key: string, every: Every = "day"): string {
+  return `// Belegfit: sends your job alert emails to your Job inbox, on the schedule below, once you run setup().
 // Keep this key private: anyone with it can add emails to your inbox.
 const BELEGFIT_URL = "${url}/api/inbound";
 const KEY = "${key}";
+// How often: "hour", "day" (each morning, about 7:00) or "week" (Monday morning). To change it, edit this line, save, and run setup again.
+const EVERY = "${every}";
 const QUERY = '${GMAIL_QUERY}';
 
 function sendAlerts() {
@@ -837,7 +840,10 @@ function sendAlerts() {
 
 function setup() {
   for (const t of ScriptApp.getProjectTriggers()) ScriptApp.deleteTrigger(t);
-  ScriptApp.newTrigger("sendAlerts").timeBased().everyHours(1).create();
+  const t = ScriptApp.newTrigger("sendAlerts").timeBased();
+  if (EVERY === "hour") t.everyHours(1).create();
+  else if (EVERY === "week") t.onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).create();
+  else t.everyDays(1).atHour(7).create();
   sendAlerts();
 }
 `;
@@ -849,6 +855,7 @@ function GmailSetup({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
+  const [every, setEvery] = useState<Every>("day");
   useEffect(() => {
     const sb = supabase();
     Promise.all([
@@ -872,11 +879,11 @@ function GmailSetup({ onClose }: { onClose: () => void }) {
       setBusy(false);
     }
   }
-  const script = key ? gmailScript(typeof window === "undefined" ? "" : window.location.origin, key) : "";
+  const script = key ? gmailScript(typeof window === "undefined" ? "" : window.location.origin, key, every) : "";
   return (
     <>
       <span className="hint">
-        A small script in your own Google account (Google Apps Script, free) sends new alert emails to Belegfit every hour and labels them <code>belegfit-sent</code>.
+        A small script in your own Google account (Google Apps Script, free) sends new alert emails to Belegfit on a schedule you choose and labels them <code>belegfit-sent</code>.
         Belegfit reads their jobs the next time you open it. Nothing else in your Gmail is read.
       </span>
       {err && <div className="error small">{err}</div>}
@@ -904,6 +911,14 @@ function GmailSetup({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <>
+          <label className="inline-field" style={{ fontWeight: 400 }}>
+            Send them
+            <select value={every} onChange={(e) => { setEvery(e.target.value as Every); setCopied(false); }} style={{ width: "auto" }}>
+              <option value="hour">every hour</option>
+              <option value="day">daily, each morning</option>
+              <option value="week">weekly, on Monday morning</option>
+            </select>
+          </label>
           <ol className="tight small">
             <li>
               Open{" "}
@@ -917,7 +932,10 @@ function GmailSetup({ onClose }: { onClose: () => void }) {
               Choose <b>setup</b> in the function menu at the top, click <b>Run</b>, and allow access when Google asks (it shows &quot;Google hasn&apos;t verified this
               app&quot;: that&apos;s your own script; click Advanced → Go to the project).
             </li>
-            <li>Done: it runs every hour. Your alerts of the last two weeks go in on the first run.</li>
+            <li>
+              Done: it runs {every === "hour" ? "every hour" : every === "week" ? "each Monday morning" : "each morning"}. Your alerts of the last two weeks go in on the first
+              run. To change how often later, edit the <code>EVERY</code> line in the script, save, and run <b>setup</b> again; the key stays the same.
+            </li>
           </ol>
           <div className="row" style={{ gap: 8 }}>
             <button

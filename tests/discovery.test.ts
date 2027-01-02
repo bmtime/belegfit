@@ -172,6 +172,8 @@ describe("Gmail script", () => {
     expect(s).toContain('const BELEGFIT_URL = "https://belegfit.example/api/inbound";');
     expect(s).toContain(`const KEY = "${key}";`);
     expect(s).toContain("from:jobalerts-noreply@linkedin.com");
+    expect(s).toContain('const EVERY = "day";');
+    expect(gmailScript("https://x", key, "week")).toContain('const EVERY = "week";');
     expect(hashKey(key)).toMatch(/^[0-9a-f]{64}$/);
     expect(hashKey(key)).not.toContain(key);
   });
