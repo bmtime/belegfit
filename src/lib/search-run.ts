@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadAllCvs } from "./cvs";
-import { adForCheck, detectLanguage, jobKey, languageOk, passesFilters, pickForChecks, quickScore, type SearchSettings } from "./job-search";
+import { adForCheck, adUrlKey, detectLanguage, jobKey, titleKey, languageOk, passesFilters, pickForChecks, quickScore, type SearchSettings } from "./job-search";
 import { readSource, workdayDetails, type Fetcher, type FoundAd, type JobSource } from "./job-sources";
 import { linesAsText, usableLines } from "./master";
 import { loadMaster } from "./master-db";
@@ -40,8 +40,10 @@ export async function runSearch(db: SupabaseClient, userId: string, fetcher: Fet
   ]);
   const seen = new Map(((seenRows ?? []) as { id: string; source: string; source_id: string }[]).map((r) => [`${r.source}|${r.source_id}`, r.id]));
   const jobs = (jobRows ?? []) as { id: string; url: string | null; company: string | null; title: string | null }[];
-  const jobByUrl = new Map(jobs.filter((j) => j.url).map((j) => [stripQuery(j.url!), j.id]));
+  const jobByUrl = new Map(jobs.filter((j) => j.url).map((j) => [adUrlKey(j.url!), j.id]));
   const jobByKey = new Map(jobs.map((j) => [jobKey(j.company, j.title), j.id]));
+  // Company names differ between boards and your saved jobs ("Hamilton Medical AG"): same site and title is the same job too.
+  const jobByTitle = new Map(jobs.filter((j) => j.url).map((j) => [titleKey(j.url!, j.title), j.id]));
 
   const cvs = await loadAllCvs(db);
   const m = await loadMaster(db).catch(() => null);
@@ -86,7 +88,7 @@ export async function runSearch(db: SupabaseClient, userId: string, fetcher: Fet
       }
       const language = detectLanguage(ad.text);
       if (!languageOk(language, s)) continue;
-      const job_id = jobByUrl.get(stripQuery(ad.url)) ?? jobByKey.get(key) ?? null;
+      const job_id = jobByUrl.get(adUrlKey(ad.url)) ?? jobByKey.get(key) ?? jobByTitle.get(titleKey(ad.url, ad.title)) ?? null;
       const q = quickScore(ad.text, material);
       fresh.push({ ...ad, score: q.score, language, reasons: { matched: q.matched, missing: q.missing }, job_id });
       line.kept++;
@@ -150,13 +152,4 @@ export async function runSearch(db: SupabaseClient, userId: string, fetcher: Fet
 
   await db.from("saved_searches").update({ last_run_at: summary.at, last_run: summary, updated_at: summary.at }).eq("id", s.id);
   return summary;
-}
-
-function stripQuery(u: string): string {
-  try {
-    const x = new URL(u);
-    return `${x.origin}${x.pathname}`.replace(/\/$/, "").toLowerCase();
-  } catch {
-    return u.toLowerCase();
-  }
 }

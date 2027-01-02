@@ -88,3 +88,35 @@ export function pickForChecks<T extends { score: number; text: string }>(ads: T[
 export function adForCheck(a: { title: string; company: string | null; location: string | null; ad: string | null }): string {
   return [a.title, [a.company, a.location].filter(Boolean).join(" · "), "", a.ad ?? ""].join("\n").trim();
 }
+
+/**
+ * One ad, whatever link you saved it with: no query (?source=LinkedIn), no language segment
+ * (/en-US/), any case, no trailing slash.
+ */
+export function adUrlKey(u: string): string {
+  try {
+    const x = new URL(u);
+    const path = x.pathname
+      .split("/")
+      .filter((p) => p && !/^[a-z]{2}(-[a-z]{2})?$/i.test(p))
+      .join("/");
+    return `${x.hostname.replace(/^www\./, "")}/${path}`.toLowerCase();
+  } catch {
+    return u.trim().toLowerCase();
+  }
+}
+
+/** Same site and the same title (the words of it, without "100%" or "(f/m/d)"). */
+export function titleKey(u: string, title: string | null | undefined): string {
+  let host = "";
+  try {
+    host = new URL(u).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    /* no host */
+  }
+  const words = normalize(title ?? "")
+    .split(" ")
+    .filter((w) => w.length > 1 && !/^\d+$/.test(w) && !/^[fmwd]$/.test(w))
+    .join(" ");
+  return `${host}|${words}`;
+}

@@ -153,3 +153,20 @@ describe("quickScore and picks", () => {
     expect(adForCheck({ title: "PO", company: "Acme", location: "Zurich", ad: "Text" })).toBe("PO\nAcme · Zurich\n\nText");
   });
 });
+
+import { adUrlKey, titleKey } from "@/lib/job-search";
+describe("finding jobs you already have", () => {
+  it("the same ad with a language segment and a tracking query is one ad", () => {
+    expect(adUrlKey("https://wd3.myworkdaysite.com/en-US/recruiting/hamilton/hamilton_careers_medical/job/Zrich---Technopark/Product-Lead_JR-6097?source=LinkedIn")).toBe(
+      adUrlKey("https://wd3.myworkdaysite.com/recruiting/hamilton/hamilton_careers_medical/job/Zrich---Technopark/Product-Lead_JR-6097"),
+    );
+    expect(adUrlKey("https://jobs.ashbyhq.com/deepjudge/5a19?utm_source=x")).toBe("jobs.ashbyhq.com/deepjudge/5a19");
+    expect(adUrlKey("https://jobs.ashbyhq.com/deepjudge/5a19")).not.toBe(adUrlKey("https://jobs.ashbyhq.com/deepjudge/2b88"));
+  });
+  it("same site and title match even when the titles carry different extras", () => {
+    expect(titleKey("https://wd3.myworkdaysite.com/a", "Product Lead Smart Service Platform 80 - 100 % (w/m/d)")).toBe(
+      titleKey("https://wd3.myworkdaysite.com/b", "Product Lead Smart Service Platform"),
+    );
+    expect(titleKey("https://juliusbaer.wd3.myworkdayjobs.com/x", "Platform Owner 100% (f/m/d)")).not.toBe(titleKey("https://other.com/x", "Platform Owner 100% (f/m/d)"));
+  });
+});
