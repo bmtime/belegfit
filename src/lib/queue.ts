@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * a fit check.
  */
 
-export const TASK_KINDS = ["check", "draft", "interview", "reassess", "tailor", "compare-models"] as const;
+export const TASK_KINDS = ["check", "draft", "interview", "reassess", "tailor", "compare-models", "search", "adjust"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type TaskRow = {
@@ -47,6 +47,8 @@ export function keepResult(kind: TaskKind, body: Record<string, unknown>): { res
   const job = body.job as { id?: string; title?: string | null; agent_verdict?: string | null } | undefined;
   if (kind === "tailor") return { result: { cv: body.cv, result: body.result }, jobId: null };
   if (kind === "compare-models") return { result: body, jobId: null };
+  if (kind === "search") return { result: { summary: body.summary }, jobId: null };
+  if (kind === "adjust") return { result: { cv: body.cv, edits: body.edits }, jobId: null };
   return { result: { job_id: job?.id ?? null, title: job?.title ?? null, verdict: job?.agent_verdict ?? null }, jobId: job?.id ?? null };
 }
 
@@ -98,6 +100,8 @@ export type DrainCtx = {
 export async function runOne(ctx: DrainCtx, task: TaskRow): Promise<void> {
   const headers: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${ctx.token}` };
   if (task.model) headers["x-belegfit-model"] = task.model;
+  // Tells an endpoint it runs inside the queue, so it doesn't start another drain.
+  headers["x-belegfit-queue"] = "1";
   let status: TaskStatus = "done";
   let update: Record<string, unknown> = {};
   try {

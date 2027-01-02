@@ -9,6 +9,7 @@ import { CvView } from "@/components/CvView";
 import { EvalsView } from "@/components/EvalsView";
 import { HomeView } from "@/components/HomeView";
 import { JobsView } from "@/components/JobsView";
+import { InboxView, maybeAutoSearch } from "@/components/InboxView";
 import { HowView } from "@/components/HowView";
 import { ModelPicker } from "@/components/ModelPicker";
 import { Shell, type NavItem } from "@/components/Shell";
@@ -17,10 +18,11 @@ import { NotificationCenter } from "@/components/NotificationCenter";
 import { JobView } from "@/components/JobView";
 import { Login } from "@/components/Login";
 
-type View = "home" | "check" | "jobs" | "evals" | "cv" | "how" | "job";
+type View = "home" | "check" | "inbox" | "jobs" | "evals" | "cv" | "how" | "job";
 const TABS: [View, string][] = [
   ["home", "Home"],
   ["check", "Check a job"],
+  ["inbox", "Job inbox"],
   ["jobs", "Jobs"],
   ["evals", "Evals"],
   ["cv", "My CV"],
@@ -30,14 +32,15 @@ const TABS: [View, string][] = [
 const NAV: NavItem[] = [
   { id: "home", label: "Home", icon: "home" },
   { id: "check", label: "Check a job", icon: "check" },
+  { id: "inbox", label: "Job inbox", icon: "inbox" },
   { id: "jobs", label: "Jobs", icon: "jobs" },
   { id: "cv", label: "My CV", icon: "cv" },
   { id: "evals", label: "Evals", icon: "evals" },
   { id: "how", label: "How it works", icon: "how" },
 ];
 
-const TAB_VIEWS: View[] = ["home", "check", "jobs", "evals", "cv", "how"];
-const TITLES: Record<View, string> = { home: "Home", check: "Check a job", jobs: "Jobs", evals: "Evals", cv: "My CV", how: "How it works", job: "Job" };
+const TAB_VIEWS: View[] = ["home", "check", "inbox", "jobs", "evals", "cv", "how"];
+const TITLES: Record<View, string> = { home: "Home", check: "Check a job", inbox: "Job inbox", jobs: "Jobs", evals: "Evals", cv: "My CV", how: "How it works", job: "Job" };
 
 /** The view lives in the URL (?tab=jobs, ?job=<id>), so a refresh or a shared link opens the same page. */
 function fromUrl(): { view: View; id: string | null } {
@@ -151,6 +154,8 @@ export default function Home() {
       refresh();
       // Queued work runs on the server; read its progress, and reload the jobs when something finishes.
       startTaskPolling();
+      // Once a day: run your saved job search in the background.
+      maybeAutoSearch();
     }
   }, [session, refresh]);
   useEffect(() => onTaskDone(() => refresh()), [refresh]);
@@ -206,6 +211,7 @@ export default function Home() {
             }}
           />
         )}
+        {view === "inbox" && <InboxView jobs={jobs} onOpen={open} />}
         {view === "jobs" && <JobsView jobs={jobs} onOpen={open} onRefresh={refresh} onNew={() => go("check")} />}
         {view === "evals" && <EvalsView jobs={jobs} runs={runs} migrated={migrated} onOpen={open} onRefresh={refreshRuns} />}
         {view === "cv" && <CvView onSaved={() => undefined} />}

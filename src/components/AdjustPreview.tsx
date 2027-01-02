@@ -1,8 +1,27 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { applyEdits, type AdjustEdit } from "@/lib/adjust";
 import { supabase } from "@/lib/supabase-client";
 import { callJson } from "./api";
+import { enqueue, queueAvailable, useTasks } from "./tasks";
+
+// Previews you saved or cancelled, so a finished task isn't shown again.
+const HANDLED_KEY = "belegfit-adjust-handled";
+function handled(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(HANDLED_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+}
+function markHandled(id: string | undefined) {
+  if (!id) return;
+  try {
+    localStorage.setItem(HANDLED_KEY, JSON.stringify([id, ...handled()].slice(0, 50)));
+  } catch {
+    /* the preview may show again after a reload; nothing is saved either way */
+  }
+}
 
 type Preview = { cv: { id: string; name: string; text: string }; edits: AdjustEdit[] };
 type Saved = { id: string; name: string; copy: boolean; count: number };
@@ -19,15 +38,40 @@ export function AdjustPreview({ jobId, cvName, editHref, disabled, onRecheck }: 
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<Saved | null>(null);
 
+  // The preview runs in the server queue, so you can leave the page; it's here when you come back.
+  const task = useTasks().find((t) => t.server && t.kind === "adjust" && t.jobId === jobId);
+  const waiting = !!task && (task.status === "queued" || task.status === "running");
+  useEffect(() => {
+    if (!task || preview || saved || handled().includes(task.id)) return;
+    if (task.status === "done" && task.result) show(task.result as unknown as Preview);
+    if (task.status === "error") setError(task.error ?? "The preview failed.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task?.id, task?.status]);
+
+  function show(p: Preview) {
+    setPreview(p);
+    setKeep(Object.fromEntries(p.edits.map((e) => [e.id, true])));
+    setTexts(Object.fromEntries(p.edits.map((e) => [e.id, e.text])));
+  }
+
   async function load() {
-    setBusy("preview");
     setError("");
     setSaved(null);
+    markHandled(task?.id);
+    if (queueAvailable()) {
+      setBusy("preview");
+      try {
+        await enqueue([{ kind: "adjust", label: "Adjust preview", detail: cvName, payload: { jobId }, jobId }]);
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setBusy("");
+      }
+      return;
+    }
+    setBusy("preview");
     try {
-      const p = await callJson<Preview>("/api/adjust", { jobId });
-      setPreview(p);
-      setKeep(Object.fromEntries(p.edits.map((e) => [e.id, true])));
-      setTexts(Object.fromEntries(p.edits.map((e) => [e.id, e.text])));
+      show(await callJson<Preview>("/api/adjust", { jobId }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -59,6 +103,7 @@ export function AdjustPreview({ jobId, cvName, editHref, disabled, onRecheck }: 
         if (error) throw new Error(error.message);
         setSaved({ id: preview.cv.id, name: preview.cv.name, copy: false, count: kept.length });
       }
+      markHandled(task?.id);
       setPreview(null);
     } catch (e) {
       setError((e as Error).message);
@@ -97,8 +142,8 @@ export function AdjustPreview({ jobId, cvName, editHref, disabled, onRecheck }: 
     return (
       <>
         <div className="btns">
-          <button className="btn primary" disabled={disabled || !!busy} onClick={load}>
-            {busy === "preview" ? (
+          <button className="btn primary" disabled={disabled || !!busy || waiting} onClick={load}>
+            {busy === "preview" || waiting ? (
               <>
                 <span className="spinner" /> Working out where they go…
               </>
@@ -112,7 +157,7 @@ export function AdjustPreview({ jobId, cvName, editHref, disabled, onRecheck }: 
             </a>
           )}
         </div>
-        {busy === "preview" && <div className="muted small">About 10 to 20 seconds. Nothing is saved until you click Save.</div>}
+        {(busy === "preview" || waiting) && <div className="muted small">About 10 to 20 seconds, on the server: you can leave this page. Nothing is saved until you click Save.</div>}
         {error && <div className="error">{error}</div>}
       </>
     );
@@ -171,7 +216,14 @@ export function AdjustPreview({ jobId, cvName, editHref, disabled, onRecheck }: 
         <button className="btn" disabled={!kept.length || !!busy} onClick={() => save(true)}>
           Save as a new CV
         </button>
-        <button className="btn" disabled={!!busy} onClick={() => setPreview(null)}>
+        <button
+          className="btn"
+          disabled={!!busy}
+          onClick={() => {
+            markHandled(task?.id);
+            setPreview(null);
+          }}
+        >
           Cancel
         </button>
       </div>

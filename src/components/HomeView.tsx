@@ -7,10 +7,18 @@ import { JobList, PageHeader, Section, Stat, STATUS_LABEL, StatusBadge } from ".
 import type { Job } from "@/lib/types";
 import { addDays, fmtDate, fmtDay, today } from "./api";
 
-type Go = (view: "check" | "jobs" | "evals" | "cv") => void;
+type Go = (view: "check" | "jobs" | "evals" | "cv" | "inbox") => void;
 
 export function HomeView({ jobs, onOpen, go }: { jobs: Job[]; onOpen: (id: string) => void; go: Go }) {
   const [cvCount, setCvCount] = useState<number | null>(null);
+  const [inboxNew, setInboxNew] = useState<number | null>(null);
+  useEffect(() => {
+    supabase()
+      .from("found_jobs")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "new")
+      .then((r) => setInboxNew(r.error ? null : (r.count ?? 0)));
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -99,6 +107,7 @@ export function HomeView({ jobs, onOpen, go }: { jobs: Job[]; onOpen: (id: strin
         <div className="kpis home-kpis">
           <Stat label="Jobs checked" value={jobs.length} sub={`${thisWeek} this week`} onClick={() => go("jobs")} />
           <Stat label="Applied" value={count("applied") + count("interview") + count("offer") + count("rejected")} sub={`${count("interview")} interviewing · ${count("offer")} offer${count("offer") === 1 ? "" : "s"}`} onClick={() => go("jobs")} />
+          {inboxNew !== null && <Stat label="Job inbox" value={inboxNew} sub={inboxNew ? "new ads to look at" : "nothing new"} onClick={() => go("inbox")} />}
           <Stat label="Follow-ups due" value={followUps.length} sub={followUps.length ? "see below" : followSoon.length ? `${followSoon.length} later this week` : "nothing due"} onClick={() => go("jobs")} warn={followUps.length > 0} />
           <Stat
             label="Agent agrees with you"

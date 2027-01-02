@@ -593,3 +593,18 @@ a.jobrow:hover .job-title { color: var(--accent-ink); }
 .side .verdict { font-size: 32px; line-height: 38px; }
 .journey-item { align-items: stretch; }
 .journey-item .flow-arrow { align-self: center; }
+/* Job inbox */
+.jobrow.inbox-row { grid-template-columns: minmax(0, 2.3fr) minmax(0, 2.2fr) 100px 120px 80px; }
+.inbox-row .job-title { text-decoration: none; }
+.inbox-row a.job-title:hover { color: var(--accent-ink); text-decoration: underline; }
+.quick { font-size: 13px; font-weight: 600; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 20px; }
+.hint { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.add-source { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-source input[type="url"] { flex: 2 1 320px; }
+.add-source input[type="text"] { flex: 1 1 180px; }
+input[type="number"] { width: 100%; border: 1px solid var(--field-line); border-radius: 10px; padding: 10px 12px; background: var(--card); font-size: 16px; }
+@media (max-width: 900px) {
+  .jobrow.inbox-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "role next" "why why" "fit status"; }
+}
+.linkish.muted-link { color: var(--muted); } .linkish.muted-link:hover { color: var(--ink); }

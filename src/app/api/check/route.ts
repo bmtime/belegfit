@@ -16,6 +16,7 @@ const Body = z.object({
   url: z.string().max(2000).optional(),
   jobId: z.string().uuid().optional(), // re-run an existing job
   cvId: z.string().uuid().optional(), // the CV the report is written for; else the one the decision picks
+  foundId: z.string().uuid().optional(), // an ad from the Job inbox: link the new job to it
 });
 
 export async function POST(req: Request) {
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     const { db } = await userClient(req);
     const parsed = Body.safeParse(await req.json());
     if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? "Bad request.");
-    const { url, jobId, cvId } = parsed.data;
+    const { url, jobId, cvId, foundId } = parsed.data;
     const ad = cleanAdText(parsed.data.ad);
 
     // Everything of yours goes into the check: every CV, your LinkedIn (shown, never suggested) and your Career Master.
@@ -37,6 +38,11 @@ export async function POST(req: Request) {
         fb = p?.feedback ?? null;
         before = p ? { title: p.title, company: p.company, location: p.location } : null;
       }
+    }
+    // An ad from the Job inbox: its board already gave the exact title, company and place.
+    if (!jobId && foundId) {
+      const f = await db.from("found_jobs").select("title, company, location").eq("id", foundId).maybeSingle();
+      if (!f.error && f.data) before = f.data as { title: string | null; company: string | null; location: string | null };
     }
     const docs = await loadCheckDocs(db, { cvId, feedback: fb }).catch((e: Error) => {
       throw new HttpError(400, e.message);
@@ -69,6 +75,7 @@ export async function POST(req: Request) {
       : db.from("jobs").insert(row).select().single();
     const { data, error } = await query;
     if (error) throw new HttpError(500, error.message);
+    if (foundId && !jobId) await db.from("found_jobs").update({ job_id: data.id, status: "saved" }).eq("id", foundId);
     await saveRun(db, {
       job_id: data.id,
       kind: "check",

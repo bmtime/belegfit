@@ -136,6 +136,16 @@ Belegfit installs like an app. Open your Vercel address, then:
 
 iPhones don't let web apps appear in the share menu. That is the one thing a native app would add.
 
+## Job inbox (job search)
+
+Belegfit can look for jobs too. In **Job inbox → Search settings** you list the employers you follow and what you look for (title words, words to leave out, places, remote, English only). Paste a link to one of an employer's job ads and Belegfit works out its job board.
+
+- **Sources:** only employers' own job boards that publish a public job list: Greenhouse, Lever and Ashby (documented APIs) and Workday career sites (the JSON the career page itself loads; not documented, so each run reads a few pages per employer). LinkedIn, jobs.ch and similar boards aren't read: their terms forbid automated access. Sites on Phenom or their own systems (Roche, Cisco, Abbott, Novartis, Hilti) aren't supported yet.
+- **Cheap first, AI last:** code filters by title, place and language, drops ads you've already seen or already have in Jobs, and ranks the rest by a *quick match*: the share of the ad's specific terms (tools, skills, names) that your CVs or Career Master mention. Only the best few a day (5 by default) get a full fit check, through the queue.
+- **When it runs:** once a day, the first time you open Belegfit (Vercel's free plan only allows daily scheduled jobs, and the search runs as you, signed in), or whenever you click **Search now**.
+- **The inbox:** New, Checking, In Jobs and Dismissed. **Check fit** on any ad runs a fit check and puts it in Jobs; **Dismiss** keeps it from coming back.
+- Code: `src/lib/job-sources.ts` (readers), `src/lib/job-search.ts` (filters, language, quick match), `src/lib/search-run.ts` (one run), `src/app/api/search`. Tables: `saved_searches` and `found_jobs` (migration 008).
+
 ## Background tasks
 
 Long work goes into a queue (`tasks` table, `supabase/migrations/007_tasks.sql`) instead of keeping the page waiting: fit checks, re-checks, drafts, interview prep, tailored CVs and model comparisons. `POST /api/tasks` adds tasks and answers at once; the server then works through your queue after the response (Next's `after`), one task at a time so the model's rate limit isn't hit, and hands over to a fresh request after about 150 seconds so a long queue keeps going. Each task runs through the same endpoint code as a direct call. The **Tasks** button reads the queue, so progress survives reloading, closing the tab and switching device; a failed task shows its error and **Retry**, a waiting one **Cancel**. A task that was running when its server stopped (a deploy, a crash) is retried once. The logic is in `src/lib/queue.ts`; without migration 007 the app falls back to running work directly.
