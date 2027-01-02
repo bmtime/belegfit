@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * a fit check.
  */
 
-export const TASK_KINDS = ["check", "draft", "interview", "reassess", "tailor", "compare-models", "search", "adjust"] as const;
+export const TASK_KINDS = ["check", "draft", "interview", "reassess", "tailor", "compare-models", "search", "adjust", "discover"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type TaskRow = {
@@ -48,6 +48,7 @@ export function keepResult(kind: TaskKind, body: Record<string, unknown>): { res
   if (kind === "tailor") return { result: { cv: body.cv, result: body.result }, jobId: null };
   if (kind === "compare-models") return { result: body, jobId: null };
   if (kind === "search") return { result: { summary: body.summary }, jobId: null };
+  if (kind === "discover") return { result: { summary: body.summary }, jobId: null };
   if (kind === "adjust") return { result: { cv: body.cv, edits: body.edits }, jobId: null };
   return { result: { job_id: job?.id ?? null, title: job?.title ?? null, verdict: job?.agent_verdict ?? null }, jobId: job?.id ?? null };
 }

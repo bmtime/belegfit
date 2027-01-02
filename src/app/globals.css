@@ -656,3 +656,10 @@ input[type="number"] { width: 100%; border: 1px solid var(--field-line); border-
 .attr { color: var(--muted); font-style: italic; }
 .setup-card ol { margin: 0; padding-left: 20px; }
 .setup-card { align-items: flex-start; text-align: left; }
+
+/* Job inbox: paste an ad under its row; the list of companies found */
+.paste-ad { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 4px 0 10px; text-align: left; }
+.paste-ad textarea { width: 100%; }
+.companies { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px 28px; }
+.companies input[type="search"] { max-width: 320px; }
+.companies-list { max-height: 360px; overflow: auto; }

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { DiscoveryState } from "@/lib/discovery";
 import { adForCheck, suggestRoles } from "@/lib/job-search";
 import { detectSource, type JobSource } from "@/lib/job-sources";
 import { isMissingSchema } from "@/lib/runs";
@@ -18,7 +19,7 @@ type Found = {
   url: string | null;
   posted_at: string | null;
   score: number | null;
-  reasons: { matched: string[]; missing: string[]; partial?: boolean } | null;
+  reasons: { matched: string[]; missing: string[]; partial?: boolean; via?: string } | null;
   status: "new" | "checking" | "saved" | "dismissed";
   job_id: string | null;
   first_seen_at: string;
@@ -34,8 +35,19 @@ type Search = {
   languages: string[];
   sources: JobSource[];
   daily_checks: number;
+  use_directory?: boolean;
+  discovery?: DiscoveryState | null;
   last_run_at?: string | null;
-  last_run?: { at: string; new: number; seen: number; checks: number; sources: { company: string; found: number; kept: number; error?: string }[] } | null;
+  last_run?: {
+    at: string;
+    new: number;
+    seen: number;
+    checks: number;
+    completed?: number;
+    next_offset?: number | null;
+    sources: { company: string; found: number; kept: number; error?: string }[];
+    directory?: { boards: number; read: number; found: number; kept: number; errors: number };
+  } | null;
 };
 type Tab = "new" | "checking" | "saved" | "dismissed";
 const TABS: [Tab, string][] = [
@@ -55,7 +67,11 @@ const DEFAULT_SEARCH: Search = {
   languages: ["en"],
   sources: [],
   daily_checks: 5,
+  use_directory: true,
 };
+
+const ALERT_LABEL: Record<string, string> = { linkedin: "From your LinkedIn alert", indeed: "From your Indeed alert", jobsch: "From your jobs.ch alert", board: "From a job alert", other: "From a job alert" };
+const ROUND_EVERY_MS = 30 * 24 * 3600_000;
 
 const AUTO_EVERY_MS = 20 * 3600_000;
 let autoTried = false;
@@ -68,13 +84,28 @@ let autoTried = false;
 export async function maybeAutoSearch(): Promise<void> {
   if (autoTried || !queueAvailable()) return;
   autoTried = true;
-  const { data, error } = await supabase().from("saved_searches").select("id, sources, last_run_at").order("created_at").limit(1).maybeSingle();
-  if (error || !data || !(data.sources as unknown[])?.length) return;
-  const last = data.last_run_at ? new Date(data.last_run_at as string).getTime() : 0;
+  const { data, error } = await supabase().from("saved_searches").select("*").order("created_at").limit(1).maybeSingle();
+  if (error || !data) return;
+  const s = data as Search;
+  await maybeDiscover(s).catch(() => false);
+  if (!s.sources?.length && s.use_directory === false) return;
+  const last = s.last_run_at ? new Date(s.last_run_at).getTime() : 0;
   if (Date.now() - last < AUTO_EVERY_MS) return;
   const { data: busy } = await supabase().from("tasks").select("id").eq("kind", "search").in("status", ["queued", "running"]).limit(1);
   if (busy?.length) return;
   await enqueue([{ kind: "search", label: "Job search", detail: "daily", payload: {} }]).catch(() => {});
+}
+
+/** Finding companies: started once, continued when a chain stopped, redone each month. */
+async function maybeDiscover(s: Search, force = false): Promise<boolean> {
+  if (s.use_directory === false) return false;
+  const d = s.discovery;
+  const due = !d || !d.done_at || Date.now() - new Date(d.done_at).getTime() > ROUND_EVERY_MS;
+  if (!due && !force) return false;
+  const { data: busy } = await supabase().from("tasks").select("id").eq("kind", "discover").in("status", ["queued", "running"]).limit(1);
+  if (busy?.length) return false;
+  await enqueue([{ kind: "discover", label: "Finding companies", detail: "with jobs in Switzerland", payload: {} }]);
+  return true;
 }
 
 export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; onOpen: (id: string) => void; startWithSettings?: boolean }) {
@@ -86,6 +117,8 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [adzunaReady, setAdzunaReady] = useState<boolean | null>(null);
+  const [alertOpen, setAlertOpen] = useState(false);
+  const [pasteFor, setPasteFor] = useState("");
   useEffect(() => {
     callJson<{ adzuna: boolean }>("/api/search/status", {})
       .then((r) => setAdzunaReady(r.adzuna))
@@ -93,6 +126,7 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
   }, []);
   const tasks = useTasks();
   const searching = tasks.some((t) => t.kind === "search" && (t.status === "queued" || t.status === "running"));
+  const discovering = tasks.some((t) => t.kind === "discover" && (t.status === "queued" || t.status === "running"));
 
   const load = useCallback(async () => {
     const sb = supabase();
@@ -116,7 +150,7 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
   useEffect(() => {
     load();
   }, [load]);
-  useEffect(() => onTaskDone((t) => (t.kind === "search" || t.kind === "check" ? load() : undefined)), [load]);
+  useEffect(() => onTaskDone((t) => (t.kind === "search" || t.kind === "check" || t.kind === "discover" ? load() : undefined)), [load]);
   useEffect(() => {
     if (search === null && !missing) setSettings(true);
   }, [search, missing]);
@@ -144,27 +178,40 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
     if (error) setError(error.message);
   }
 
-  async function checkFit(f: Found) {
+  async function checkFit(f: Found, pasted?: string) {
     setBusyId(f.id);
     setError("");
     try {
-      const { data, error } = await supabase().from("found_jobs").select("ad, reasons").eq("id", f.id).single();
+      const { data, error } = await supabase().from("found_jobs").select("ad, reasons, url").eq("id", f.id).single();
       if (error) throw new Error(error.message);
-      let text = (data?.ad as string | null) ?? "";
-      // An excerpt (Adzuna): read the full ad from its page first, as Check a job does with a link.
-      if ((data?.reasons as Found["reasons"])?.partial && f.url) {
+      let text = pasted ?? (data?.ad as string | null) ?? "";
+      let url = (data?.url as string | null) ?? f.url;
+      const partial = (data?.reasons as Found["reasons"])?.partial;
+      if (!pasted && partial && f.reasons?.via === "alert") {
+        // From an alert email: the full ad from the employer's own board (LinkedIn and Indeed aren't read).
+        const r = await callJson<{ found: boolean; text?: string; url?: string }>("/api/search/full-ad", { foundId: f.id });
+        if (!r.found) {
+          setPasteFor(f.id);
+          return;
+        }
+        text = r.text ?? "";
+        url = r.url ?? url;
+      } else if (!pasted && partial && f.url) {
+        // An excerpt (Adzuna): read the full ad from its page first, as Check a job does with a link.
         try {
           text = (await callJson<{ text: string }>("/api/fetch-ad", { url: f.url })).text;
         } catch {
           throw new Error("This ad's page couldn't be read. Open it, copy the ad's text and paste it in Check a job.");
         }
       }
+      if (pasted) await supabase().from("found_jobs").update({ ad: pasted.slice(0, 40_000), reasons: { ...(f.reasons ?? { matched: [], missing: [] }), partial: false } }).eq("id", f.id);
       const ad = adForCheck({ title: f.title, company: f.company, location: f.location, ad: text });
       if (ad.length < 200) throw new Error("The board gave no text for this ad. Open it, copy the text and use Check a job.");
-      const payload = { ad, url: f.url ?? undefined, foundId: f.id };
+      const payload = { ad, url: url ?? undefined, foundId: f.id };
       if (queueAvailable()) await enqueue([{ kind: "check", label: "Fit check", detail: `${f.title}${f.company ? ` · ${f.company}` : ""}`, payload }]);
       else await callJson("/api/check", payload);
       await setStatus(f, "checking");
+      setPasteFor("");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -182,6 +229,10 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
   if (search === undefined) return <div className="muted">Loading…</div>;
 
   const last = search?.last_run;
+  const followed = search?.sources.filter((x) => x.kind !== "adzuna").length ?? 0;
+  const useDir = search ? search.use_directory !== false : false;
+  const disc = search?.discovery;
+  const canSearch = !!search && (followed > 0 || useDir);
   return (
     <>
       <PageHeader
@@ -190,9 +241,9 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
           search ? (
             <>
               New ads for {search.keywords.length ? `the ${search.keywords.length} roles you look for` : "any role"}
-              {search.sources.some((x) => x.kind === "adzuna") ? " across Switzerland" : ""}
-              {search.sources.filter((x) => x.kind !== "adzuna").length ? `${search.sources.some((x) => x.kind === "adzuna") ? ", plus" : " from"} ${search.sources.filter((x) => x.kind !== "adzuna").length} employers you follow` : ""}, ranked against your CVs and
-              Career Master. {search.last_run_at ? `Last searched ${ago(search.last_run_at)}.` : "Not searched yet."}
+              {useDir ? " at companies in Switzerland" : ""}
+              {followed ? `${useDir ? ", plus" : " from"} ${followed} employer${followed === 1 ? "" : "s"} you follow` : ""}, and from the job alerts you add, ranked against your CVs and Career
+              Master. {search.last_run_at ? `Last searched ${ago(search.last_run_at)}.` : "Not searched yet."}
             </>
           ) : (
             "Search by role: new ads for the roles that fit your profile land here, ranked against your CVs and Career Master."
@@ -204,7 +255,12 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
               Search settings
             </button>
             {search && (
-              <button className="btn primary" disabled={searching || !search.sources.length} onClick={runNow} title={!search.sources.length ? "Choose where to search in Search settings" : undefined}>
+              <button className="btn" aria-expanded={alertOpen} onClick={() => setAlertOpen((x) => !x)}>
+                Add from alert email
+              </button>
+            )}
+            {search && (
+              <button className="btn primary" disabled={searching || !canSearch} onClick={runNow} title={!canSearch ? "Choose where to search in Search settings" : undefined}>
                 {searching ? (
                   <>
                     <span className="spinner" /> Searching…
@@ -228,30 +284,36 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
           onSaved={async (runAfter) => {
             setSettings(false);
             await load();
+            const { data } = await supabase().from("saved_searches").select("*").order("created_at").limit(1).maybeSingle();
+            if (data) await maybeDiscover(data as Search).catch(() => {});
             if (runAfter) await runNow();
           }}
         />
       )}
 
-      {search?.sources.some((x) => x.kind === "adzuna") && adzunaReady === false && (
-        <div className="panel-info small setup-card">
-          <b>To search all companies, Belegfit needs a free Adzuna key.</b>
-          <ol className="tight">
-            <li>
-              Register at{" "}
-              <a href="https://developer.adzuna.com/signup" target="_blank" rel="noreferrer">
-                developer.adzuna.com
-              </a>{" "}
-              (free, no payment details). You get an app ID and an app key.
-            </li>
-            <li>
-              In Vercel: your project → Settings → Environment Variables, add <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code>. Mark the key
-              Sensitive.
-            </li>
-            <li>Redeploy, then click Search now.</li>
-          </ol>
-          <span className="muted">Until then, only the employers you follow are searched. Keep the key out of chats and files.</span>
-        </div>
+      {alertOpen && search && (
+        <AlertImport
+          onDone={async () => {
+            await load();
+            setTab("new");
+          }}
+          onClose={() => setAlertOpen(false)}
+        />
+      )}
+
+      {useDir && (!disc?.done_at || discovering) && (
+        <DiscoveryCard
+          state={disc ?? null}
+          running={discovering}
+          onStart={async () => {
+            setError("");
+            try {
+              if (search) await maybeDiscover(search, true);
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }}
+        />
       )}
 
       {last && last.sources.some((s) => s.error && !/adzuna key/i.test(s.error)) && (
@@ -277,7 +339,10 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
             </div>
             {last && (
               <span className="muted small">
-                Last run: {last.sources.reduce((n, s) => n + s.found, 0)} ads read, {last.new} new, {last.checks} sent to a fit check
+                Last run: {last.sources.reduce((n, s) => n + s.found, 0) + (last.directory?.found ?? 0)} ads read
+                {last.directory ? ` at ${last.directory.read} companies` : ""}, {last.new} new
+                {last.completed ? `, ${last.completed} alert ads completed from the employer's board` : ""}, {last.checks} sent to a fit check
+                {last.next_offset != null ? " (still reading)" : ""}
               </span>
             )}
           </div>
@@ -285,11 +350,11 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
           {shown.length === 0 ? (
             <Empty>
               {tab === "new"
-                ? search.sources.length
+                ? canSearch
                   ? searching
                     ? "Searching the job boards…"
-                    : "Nothing new. Search now, or add employers in Search settings."
-                  : "Add the employers you want to follow in Search settings."
+                    : "Nothing new. Search now, or add jobs from an alert email."
+                  : "Choose where to search in Search settings, or add jobs from an alert email."
                 : tab === "checking"
                   ? "No fit checks running."
                   : tab === "saved"
@@ -327,11 +392,14 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
                           )}
                           <span className="muted small clamp1">{[f.company, f.location, fmtDate(f.posted_at ?? f.first_seen_at)].filter(Boolean).join(" · ")}</span>
                           {f.source === "adzuna" && <span className="attr small">Jobs by Adzuna</span>}
+                          {f.reasons?.via === "alert" && <span className="attr small">{ALERT_LABEL[f.source] ?? "From a job alert"}</span>}
                         </span>
                         <span className="jr-why small clamp1" title={matched.join(", ")}>
                           {job && job.created_at < f.first_seen_at
                             ? `Already in your Jobs, saved ${fmtDate(job.created_at)}: not checked again`
-                            : matched.length ? `Your material mentions ${matched.slice(0, 4).join(", ")}` : f.language && f.language !== "en" ? `Ad in ${f.language}` : "No specific terms found"}
+                            : f.reasons?.partial && f.reasons?.via === "alert"
+                              ? "Matches your alert; Check fit looks for the full ad on the employer's board"
+                              : matched.length ? `Your material mentions ${matched.slice(0, 4).join(", ")}` : f.language && f.language !== "en" ? `Ad in ${f.language}` : "No specific terms found"}
                         </span>
                         <span className="jr-fit">{f.score !== null && <span className="quick" title="Share of the ad's specific terms (tools, skills, names) that your CVs or Master mention. A rough ranking, not a fit check.">~{Math.round(f.score * 100)}%</span>}</span>
                         <span className="jr-next">
@@ -359,6 +427,14 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
                           ) : null}
                         </span>
                       </div>
+                      {pasteFor === f.id && (
+                        <PasteAd
+                          job={f}
+                          busy={busyId === f.id}
+                          onCheck={(text) => checkFit(f, text)}
+                          onCancel={() => setPasteFor("")}
+                        />
+                      )}
                     </li>
                   );
                 })}
@@ -394,7 +470,9 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
   const [english, setEnglish] = useState(initial.languages.length === 1 && initial.languages[0] === "en");
   const [daily, setDaily] = useState(initial.daily_checks);
   const [sources, setSources] = useState<JobSource[]>(initial.sources.filter((x) => x.kind !== "adzuna"));
-  const [allCompanies, setAllCompanies] = useState(isNew || initial.sources.some((x) => x.kind === "adzuna"));
+  const [allCompanies, setAllCompanies] = useState(initial.sources.some((x) => x.kind === "adzuna"));
+  const [useDirectory, setUseDirectory] = useState(initial.use_directory !== false);
+  const [showCompanies, setShowCompanies] = useState(false);
   const [profile, setProfile] = useState<{ cvs: string[]; bestFor: string[] } | null>(null);
   useEffect(() => {
     const sb = supabase();
@@ -419,7 +497,7 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
   function add() {
     const s = detectSource(link, company.trim());
     if (!s) {
-      setMsg("That link isn't a Greenhouse, Lever, Ashby or Workday job board. Open one of the employer's job ads and paste its link.");
+      setMsg("That link isn't on a job board system Belegfit can read (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, Personio, Recruitee). Open one of the employer's job ads and paste its link.");
       return;
     }
     if (sources.some((x) => x.kind === s.kind && x.board.toLowerCase() === s.board.toLowerCase())) {
@@ -442,7 +520,8 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
       places: list(places),
       remote_ok: remote,
       languages: english ? ["en"] : [],
-      sources: [...(allCompanies ? [{ kind: "adzuna" as const, board: "ch", company: "All companies (Adzuna)" }] : []), ...sources],
+      sources: [...(allCompanies && adzunaReady ? [{ kind: "adzuna" as const, board: "ch", company: "All companies (Adzuna)" }] : []), ...sources],
+      use_directory: useDirectory,
       daily_checks: Math.max(0, Math.min(20, Math.round(daily))),
       updated_at: new Date().toISOString(),
     };
@@ -454,7 +533,7 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
   }
 
   return (
-    <Section title="Search settings" sub="Search by role, then see who's hiring. LinkedIn, jobs.ch and similar boards don't allow automatic reading, so they aren't used.">
+    <Section title="Search settings" sub="Search by role, then see who's hiring. LinkedIn, Indeed and jobs.ch don't allow automatic reading: add their alert emails instead.">
       <div className="form-grid">
         <label className="span-2">
           Roles to look for
@@ -497,19 +576,34 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
 
       <div className="label">Where to search</div>
       <label className="inline-field" style={{ fontWeight: 400, alignItems: "flex-start" }}>
-        <input type="checkbox" checked={allCompanies} onChange={(e) => setAllCompanies(e.target.checked)} style={{ marginTop: 4 }} />
+        <input type="checkbox" checked={useDirectory} onChange={(e) => setUseDirectory(e.target.checked)} style={{ marginTop: 4 }} />
         <span>
-          <b>All companies in Switzerland</b>, through Adzuna, which collects ads from many job sites.{" "}
-          {adzunaReady === true ? (
-            <span className="ok-text">Ready.</span>
-          ) : adzunaReady === false ? (
-            <span className="warn-text">Needs a free Adzuna key: the steps show in the inbox after you save.</span>
-          ) : null}
+          <b>Companies with jobs in Switzerland</b>, found by Belegfit on public job board systems (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Personio,
+          Recruitee). Free, with the full ad, so the best get a fit check by themselves.
           <span className="hint" style={{ display: "block" }}>
-            Adzuna gives an excerpt of each ad: those ads are ranked on it, and read in full when you click Check fit.
+            {initial.discovery?.listed_at
+              ? `${initial.discovery.swiss} companies with Swiss jobs so far, from ${initial.discovery.checked} boards checked.`
+              : "The list is built the first time, in the background, and updated each month."}{" "}
+            {!isNew && (
+              <button type="button" className="linkish small" onClick={() => setShowCompanies((x) => !x)} aria-expanded={showCompanies}>
+                {showCompanies ? "Hide the companies" : "See the companies"}
+              </button>
+            )}
           </span>
         </span>
       </label>
+      {showCompanies && <CompaniesPanel />}
+      {adzunaReady === true && (
+        <label className="inline-field" style={{ fontWeight: 400, alignItems: "flex-start" }}>
+          <input type="checkbox" checked={allCompanies} onChange={(e) => setAllCompanies(e.target.checked)} style={{ marginTop: 4 }} />
+          <span>
+            <b>Adzuna</b>, which collects ads from many job sites. <span className="ok-text">Key set up.</span>
+            <span className="hint" style={{ display: "block" }}>
+              Adzuna gives an excerpt of each ad: those ads are ranked on it, and read in full when you click Check fit.
+            </span>
+          </span>
+        </label>
+      )}
       <div className="label" style={{ marginTop: 4 }}>
         Employers you follow, optional ({sources.length})
       </div>
@@ -544,7 +638,7 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
           Add
         </button>
       </div>
-      <span className="hint">Works for employers on Greenhouse, Lever, Ashby or Workday: their ad links contain greenhouse.io, lever.co, ashbyhq.com or myworkdayjobs.com.</span>
+      <span className="hint">For employers Belegfit doesn&apos;t find by itself, such as those on Workday (myworkdayjobs.com). Also works with Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Personio and Recruitee links.</span>
       {msg && <div className="small" style={{ color: "var(--accent-ink)" }}>{msg}</div>}
       <div className="btns">
         <button className="btn primary" disabled={busy} onClick={() => save(true)}>
@@ -555,5 +649,200 @@ function SearchSettings({ initial, isNew, onSaved, jobs, adzunaReady }: { initia
         </button>
       </div>
     </Section>
+  );
+}
+
+function DiscoveryCard({ state, running, onStart }: { state: DiscoveryState | null; running: boolean; onStart: () => void }) {
+  const steps = state?.steps ?? [];
+  const listed = steps.filter((x) => x.pages !== null && x.next >= x.pages).length;
+  const pages = steps.reduce((n, x) => n + (x.pages ?? 0), 0);
+  const read = steps.reduce((n, x) => n + Math.min(x.next, x.pages ?? x.next), 0);
+  const boards = steps.reduce((n, x) => n + x.found, 0);
+  return (
+    <div className="panel-info small setup-card">
+      <b>{running ? "Finding companies with jobs in Switzerland…" : state ? "Finding companies paused." : "Belegfit hasn't looked for companies yet."}</b>{" "}
+      {state ? (
+        state.listed_at ? (
+          <>
+            {state.checked} job boards checked, {state.swiss} with jobs in Switzerland. The daily search already reads the ones found.
+          </>
+        ) : (
+          <>
+            Reading Common Crawl&apos;s public index of web pages: {listed} of {steps.length} board systems done
+            {pages ? `, page ${read} of ${pages}` : ""}, {boards} board links so far. Then each board is checked once for Swiss jobs.
+          </>
+        )
+      ) : (
+        <>It reads a public index of web pages to find companies on job board systems, then checks each one once for Swiss jobs.</>
+      )}
+      {state?.last_error && !running && <span className="muted"> Last problem: {state.last_error}.</span>}{" "}
+      {!running && (
+        <button className="btn sm" onClick={onStart}>
+          {state ? "Continue" : "Start"}
+        </button>
+      )}
+      <span className="muted" style={{ display: "block" }}>
+        It runs in the background in small steps and carries on when you open the app. The first round takes a while.
+      </span>
+    </div>
+  );
+}
+
+function AlertImport({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const [html, setHtml] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const links = useMemo(() => (html.match(/<a\s/gi) ?? []).length, [html]);
+
+  async function importIt() {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      const r = await callJson<{ added: number; inJobs: number; already: number; excluded: number; read: number }>("/api/search/import", { html: html || undefined, text });
+      const parts = [`${r.added} new in the inbox`];
+      if (r.already) parts.push(`${r.already} already there`);
+      if (r.inJobs) parts.push(`${r.inJobs} already in your Jobs`);
+      if (r.excluded) parts.push(`${r.excluded} left out by your excluded words`);
+      setMsg(`Read ${r.read} jobs: ${parts.join(", ")}.`);
+      setText("");
+      setHtml("");
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Section
+      title="Add jobs from an alert email"
+      sub="Open a LinkedIn, Indeed or jobs.ch job alert email in your mail app, select all of it, copy, and paste it here. The links come along with the paste."
+    >
+      <textarea
+        rows={7}
+        value={text}
+        placeholder="Paste the whole email here"
+        aria-label="Alert email"
+        onChange={(e) => {
+          setText(e.target.value);
+          if (!e.target.value) setHtml("");
+        }}
+        onPaste={(e) => {
+          const h = e.clipboardData.getData("text/html");
+          if (h) setHtml(h);
+        }}
+      />
+      <span className="hint">
+        {html ? `Pasted with ${links} links. ` : text ? "Pasted as plain text: links written out in the text are used. " : ""}
+        The jobs go to the inbox. LinkedIn and Indeed pages aren&apos;t read: Check fit looks for the same ad on the employer&apos;s own job board, or asks you to paste
+        it.
+      </span>
+      {err && <div className="error">{err}</div>}
+      {msg && <div className="small ok-text">{msg}</div>}
+      <div className="btns">
+        <button className="btn primary" disabled={busy || !text.trim()} onClick={importIt}>
+          {busy ? (
+            <>
+              <span className="spinner" /> Reading the email…
+            </>
+          ) : (
+            "Add the jobs"
+          )}
+        </button>
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+function PasteAd({ job, busy, onCheck, onCancel }: { job: Found; busy: boolean; onCheck: (text: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="panel-info small paste-ad">
+      <b>The full ad wasn&apos;t found on {job.company || "the employer"}&apos;s own job board.</b>{" "}
+      {job.url && (
+        <>
+          <a href={job.url} target="_blank" rel="noreferrer">
+            Open the ad ↗
+          </a>
+          ,{" "}
+        </>
+      )}
+      copy its text and paste it here.
+      <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="The ad's text" aria-label={`Ad text for ${job.title}`} />
+      <div className="btns">
+        <button className="btn primary sm" disabled={busy || text.trim().length < 200} onClick={() => onCheck(text)}>
+          Check fit
+        </button>
+        <button className="btn sm" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type Board = { id: string; kind: string; board: string; company: string | null; status: string; swiss_jobs: number; total_jobs: number };
+function CompaniesPanel() {
+  const [rows, setRows] = useState<Board[] | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [q, setQ] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    const sb = supabase();
+    sb.from("company_boards")
+      .select("id, kind, board, company, status, swiss_jobs, total_jobs")
+      .in("status", ["swiss", "hidden"])
+      .order("swiss_jobs", { ascending: false })
+      .limit(1000)
+      .then(({ data, error }) => (error ? setErr(isMissingSchema(error.message) ? "Needs database script 010 (supabase/migrations/010_company_boards.sql)." : error.message) : setRows((data ?? []) as Board[])));
+    Promise.all(
+      ["new", "swiss", "none", "gone", "error"].map(async (st) => [st, (await sb.from("company_boards").select("id", { count: "exact", head: true }).eq("status", st)).count ?? 0] as const),
+    ).then((xs) => setCounts(Object.fromEntries(xs)));
+  }, []);
+  async function setHidden(b: Board, hidden: boolean) {
+    const status = hidden ? "hidden" : "swiss";
+    setRows((rs) => rs?.map((r) => (r.id === b.id ? { ...r, status } : r)) ?? null);
+    const { error } = await supabase().from("company_boards").update({ status }).eq("id", b.id);
+    if (error) setErr(error.message);
+  }
+  if (err) return <div className="error small">{err}</div>;
+  if (!rows) return <div className="muted small">Loading…</div>;
+  const name = (b: Board) => b.company || b.board.replace(/\.jobs\.personio\.(de|com)$/, "");
+  const shown = rows.filter((b) => !q || `${name(b)} ${b.board}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="companies">
+      <span className="hint">
+        {counts.swiss ?? 0} with Swiss jobs · {counts.none ?? 0} without · {counts.new ?? 0} not checked yet · {(counts.gone ?? 0) + (counts.error ?? 0)} gone or unreadable. Hide a
+        company to leave it out of the search.
+      </span>
+      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a company" aria-label="Find a company" />
+      {shown.length === 0 ? (
+        <Empty>{rows.length ? "No company matches." : "No companies with Swiss jobs found yet."}</Empty>
+      ) : (
+        <ul className="joblist companies-list">
+          {shown.slice(0, 200).map((b) => (
+            <li key={b.id} className="joblist-item">
+              <span className="joblist-main">
+                <span className={b.status === "hidden" ? "muted" : ""}>{name(b)}</span>
+                <span className="muted small">
+                  {b.kind} · {b.swiss_jobs} of {b.total_jobs} jobs in Switzerland
+                </span>
+              </span>
+              <button className="linkish small" onClick={() => setHidden(b, b.status !== "hidden")}>
+                {b.status === "hidden" ? "Show" : "Hide"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown.length > 200 && <span className="hint">Showing 200 of {shown.length}. Search to find the others.</span>}
+    </div>
   );
 }

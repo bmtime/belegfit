@@ -4,13 +4,18 @@
  *  - Greenhouse, Lever and Ashby have documented, key-free job board APIs.
  *  - Workday career sites load their jobs from a JSON endpoint on the same site. It isn't
  *    documented, so readers stay gentle: a few requests per employer per run.
- * LinkedIn, jobs.ch and similar boards are not read: their terms forbid automated access.
+ *  - SmartRecruiters, Workable, Personio and Recruitee publish documented, key-free job feeds too.
+ * LinkedIn, Indeed, jobs.ch and similar boards are not read: their terms forbid automated access.
+ * Their job alert emails can be pasted in instead (alert-import.ts).
  */
 
-export type SourceKind = "greenhouse" | "lever" | "ashby" | "workday" | "adzuna";
+export type SourceKind = "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "workable" | "personio" | "recruitee" | "adzuna";
+/** Job board systems whose boards Belegfit can find by itself (see discovery.ts). */
+export const BOARD_KINDS = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "personio", "recruitee"] as const;
+export type BoardKind = (typeof BOARD_KINDS)[number];
 export type JobSource = {
   kind: SourceKind;
-  /** greenhouse/ashby: the board name; lever: the site slug; workday: "host/tenant/site", e.g. "nvidia.wd5.myworkdayjobs.com/nvidia/NVIDIAExternalCareerSite"; adzuna: the country code, e.g. "ch". */
+  /** greenhouse/ashby/workable/recruitee: the board name; smartrecruiters: the company identifier; personio: the host, e.g. "acme.jobs.personio.de"; lever: the site slug; workday: "host/tenant/site", e.g. "nvidia.wd5.myworkdayjobs.com/nvidia/NVIDIAExternalCareerSite"; adzuna: the country code, e.g. "ch". */
   board: string;
   company: string;
 };
@@ -72,12 +77,12 @@ const isRemote = (...s: (string | undefined | null)[]) => s.some((x) => !!x && /
 
 // ---------------------------------------------------------------- Greenhouse
 type GhJob = { id: number; title: string; absolute_url: string; updated_at?: string; first_published?: string; location?: { name?: string }; content?: string };
+/** The list without text (light); `adDetails` reads the text of the few ads that pass the filters. */
 async function readGreenhouse(f: Fetcher, s: JobSource): Promise<FoundAd[]> {
-  const d = await getJson<{ jobs: GhJob[] }>(f, `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(s.board)}/jobs?content=true`);
+  const d = await getJson<{ jobs: GhJob[] }>(f, `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(s.board)}/jobs`);
   return (d.jobs ?? []).map((j) => {
     const location = j.location?.name ?? "";
-    const text = j.content ? htmlToText(j.content) : "";
-    return { source: "greenhouse", source_id: `${s.board}:${j.id}`, company: s.company, title: j.title, location, url: j.absolute_url, posted_at: j.first_published ?? j.updated_at ?? null, text, remote: isRemote(location, j.title) };
+    return { source: "greenhouse", source_id: `${s.board}:${j.id}`, company: s.company, title: j.title, location, url: j.absolute_url, posted_at: j.first_published ?? j.updated_at ?? null, text: "", remote: isRemote(location, j.title) };
   });
 }
 
@@ -172,6 +177,174 @@ export async function workdayDetails(f: Fetcher, board: string, ad: FoundAd): Pr
   };
 }
 
+// ---------------------------------------------------------------- SmartRecruiters
+type SrPosting = { id: string; name: string; releasedDate?: string; company?: { name?: string }; location?: { city?: string; region?: string; country?: string; remote?: boolean; fullLocation?: string } };
+type SrDetail = SrPosting & { applyUrl?: string; postingUrl?: string; jobAd?: { sections?: Record<string, { title?: string; text?: string }> } };
+const srLocation = (l: SrPosting["location"]) => l?.fullLocation || [l?.city, l?.region, countryName(l?.country)].filter(Boolean).join(", ");
+
+/** Public Posting API. Lists only (up to 500 ads); `adDetails` reads the text. */
+async function readSmartRecruiters(f: Fetcher, s: JobSource, country?: string): Promise<FoundAd[]> {
+  const out: FoundAd[] = [];
+  for (let offset = 0; offset < 500; offset += 100) {
+    const q = new URLSearchParams({ limit: "100", offset: String(offset), ...(country ? { country } : {}) });
+    const d = await getJson<{ totalFound?: number; content?: SrPosting[] }>(f, `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(s.board)}/postings?${q}`);
+    for (const j of d.content ?? []) {
+      const location = srLocation(j.location);
+      out.push({ source: "smartrecruiters", source_id: `${s.board}:${j.id}`, company: s.company || j.company?.name || s.board, title: j.name, location, url: `https://jobs.smartrecruiters.com/${encodeURIComponent(s.board)}/${j.id}`, posted_at: j.releasedDate ?? null, text: "", remote: !!j.location?.remote || isRemote(location) });
+    }
+    if (!d.content?.length || offset + 100 >= (d.totalFound ?? 0)) break;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Workable
+type WkJob = { title: string; shortcode: string; country?: string; city?: string; state?: string; telecommuting?: boolean; workplace_type?: string; url?: string; application_url?: string; shortlink?: string; published_on?: string; created_at?: string; description?: string };
+async function workableList(f: Fetcher, board: string, details: boolean) {
+  return getJson<{ name?: string; jobs?: WkJob[] }>(f, `https://www.workable.com/api/accounts/${encodeURIComponent(board)}${details ? "?details=true" : ""}`);
+}
+async function readWorkable(f: Fetcher, s: JobSource): Promise<FoundAd[]> {
+  const d = await workableList(f, s.board, true);
+  return (d.jobs ?? []).map((j) => {
+    const location = [j.city, j.state, j.country].filter(Boolean).join(", ");
+    return { source: "workable", source_id: `${s.board}:${j.shortcode}`, company: s.company || d.name || s.board, title: j.title, location, url: j.url || j.shortlink || `https://apply.workable.com/${s.board}/j/${j.shortcode}/`, posted_at: j.published_on ?? j.created_at ?? null, text: j.description ? htmlToText(j.description) : "", remote: !!j.telecommuting || /remote/i.test(j.workplace_type ?? "") || isRemote(location) };
+  });
+}
+
+// ---------------------------------------------------------------- Personio
+type PersonioPos = { id: string; name: string; offices: string[]; createdAt: string | null; text: string };
+/** Personio's public XML feed of open positions, parsed without a library. */
+export function parsePersonioXml(xml: string): PersonioPos[] {
+  const tag = (b: string, t: string) => {
+    const m = b.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`));
+    return m ? cdata(m[1]).trim() : "";
+  };
+  const cdata = (x: string) => x.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+  return [...xml.matchAll(/<position>([\s\S]*?)<\/position>/g)].map((m) => {
+    const b = m[1];
+    const extra = [...(b.match(/<additionalOffices>([\s\S]*?)<\/additionalOffices>/)?.[1] ?? "").matchAll(/<office>([\s\S]*?)<\/office>/g)].map((x) => cdata(x[1]).trim());
+    const main = b.replace(/<additionalOffices>[\s\S]*?<\/additionalOffices>/, "");
+    const descs = [...b.matchAll(/<jobDescription>([\s\S]*?)<\/jobDescription>/g)].map((x) => `${tag(x[1], "name")}\n${htmlToText(tag(x[1], "value"))}`);
+    return { id: tag(b, "id"), name: decodeEntities(tag(b, "name")), offices: [tag(main, "office"), ...extra].filter(Boolean).map(decodeEntities), createdAt: tag(b, "createdAt") || null, text: descs.join("\n\n").trim() };
+  });
+}
+async function personioFeed(f: Fetcher, host: string): Promise<PersonioPos[]> {
+  if (!/^[a-z0-9-]+\.jobs\.personio\.(de|com)$/.test(host)) throw new Error("Personio board must look like name.jobs.personio.de");
+  const res = await f(`https://${host}/xml?language=en`, { signal: AbortSignal.timeout(TIMEOUT), headers: { "User-Agent": UA, Accept: "application/xml" } });
+  if (res.status === 404) throw new Error("board not found, check its name");
+  if (!res.ok) throw new Error(`answered ${res.status}`);
+  return parsePersonioXml(await res.text());
+}
+async function readPersonio(f: Fetcher, s: JobSource): Promise<FoundAd[]> {
+  const pos = await personioFeed(f, s.board);
+  return pos.map((p) => {
+    const location = p.offices.join(" · ");
+    return { source: "personio", source_id: `${s.board}:${p.id}`, company: s.company, title: p.name, location, url: `https://${s.board}/job/${p.id}`, posted_at: p.createdAt, text: p.text, remote: isRemote(location, p.name) };
+  });
+}
+
+// ---------------------------------------------------------------- Recruitee
+type RcOffer = { id: number; title: string; slug?: string; city?: string; country?: string; country_code?: string; location?: string; remote?: boolean; description?: string; requirements?: string; careers_url?: string; published_at?: string; company_name?: string };
+async function recruiteeOffers(f: Fetcher, board: string) {
+  if (!/^[a-z0-9-]+$/i.test(board)) throw new Error("Recruitee board must be the name before .recruitee.com");
+  return getJson<{ offers?: RcOffer[] }>(f, `https://${board}.recruitee.com/api/offers/`);
+}
+async function readRecruitee(f: Fetcher, s: JobSource): Promise<FoundAd[]> {
+  const d = await recruiteeOffers(f, s.board);
+  return (d.offers ?? []).map((o) => {
+    const location = o.location || [o.city, o.country].filter(Boolean).join(", ");
+    const text = [o.description, o.requirements].filter(Boolean).map((x) => htmlToText(x!)).join("\n\n");
+    return { source: "recruitee", source_id: `${s.board}:${o.id}`, company: s.company || o.company_name || s.board, title: o.title, location, url: o.careers_url || `https://${s.board}.recruitee.com/o/${o.slug ?? o.id}`, posted_at: o.published_at ?? null, text, remote: !!o.remote || isRemote(location) };
+  });
+}
+
+// ---------------------------------------------------------------- Switzerland
+const CH_PLACES = [
+  "switzerland", "schweiz", "suisse", "svizzera", "swiss", "zurich", "zürich", "zuerich", "geneva", "genève", "geneve", "genf", "basel", "bâle", "bern", "berne",
+  "lausanne", "zug", "lugano", "lucerne", "luzern", "st. gallen", "st gallen", "sankt gallen", "winterthur", "schaffhausen", "aarau", "fribourg", "freiburg im üechtland",
+  "neuchâtel", "neuchatel", "biel", "bienne", "thun", "chur", "sion", "schlieren", "wallisellen", "rotkreuz", "baar", "dübendorf", "opfikon", "glattbrugg", "kloten",
+  "thalwil", "horgen", "rapperswil", "nyon", "vevey", "montreux", "yverdon", "allschwil", "pratteln", "muttenz", "zollikon", "küsnacht", "meilen", "uster", "solothurn",
+  "olten", "bellinzona", "locarno", "martigny", "renens", "ecublens", "epalinges", "plan-les-ouates", "meyrin", "carouge", "cham", "steinhausen", "root", "emmen", "kriens",
+];
+const CH_RE = new RegExp(`(^|[^\\p{L}])(${CH_PLACES.map((p) => p.replace(/[.]/g, "\\.")).join("|")})(?=$|[^\\p{L}])`, "iu");
+/** A location in Switzerland: a Swiss place or the country in one of its languages, or the code CH. */
+export function isSwiss(location: string | null | undefined, country?: string | null): boolean {
+  if (country && /^(ch|che|switzerland)$/i.test(country.trim())) return true;
+  const l = location ?? "";
+  return CH_RE.test(l) || /(^|[,(\s])CH($|[),\s])/.test(l);
+}
+function countryName(c?: string): string {
+  return c && c.toLowerCase() === "ch" ? "Switzerland" : (c ?? "").toUpperCase();
+}
+
+// ---------------------------------------------------------------- Details, probes
+
+/** Reads the ad text of one ad whose board lists jobs without it. */
+export async function adDetails(f: Fetcher, src: JobSource, ad: FoundAd): Promise<FoundAd> {
+  if (ad.text) return ad;
+  if (src.kind === "workday") return workdayDetails(f, src.board, ad);
+  const id = ad.source_id.slice(src.board.length + 1);
+  if (src.kind === "greenhouse") {
+    const j = await getJson<GhJob>(f, `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(src.board)}/jobs/${encodeURIComponent(id)}`);
+    return { ...ad, text: j.content ? htmlToText(j.content) : "" };
+  }
+  if (src.kind === "smartrecruiters") {
+    const j = await getJson<SrDetail>(f, `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(src.board)}/postings/${encodeURIComponent(id)}`);
+    const secs = j.jobAd?.sections ?? {};
+    const text = ["jobDescription", "qualifications", "additionalInformation", "companyDescription"]
+      .map((k) => secs[k])
+      .filter((x) => x?.text)
+      .map((x) => `${x!.title ?? ""}\n${htmlToText(x!.text!)}`.trim())
+      .join("\n\n");
+    return { ...ad, text, url: j.postingUrl || ad.url };
+  }
+  return ad;
+}
+
+export type Probe = { total: number; swiss: number; company?: string };
+/** How many jobs a board has, and how many of them are in Switzerland. Light requests only. */
+export async function probeBoard(f: Fetcher, kind: BoardKind, board: string): Promise<Probe> {
+  if (kind === "greenhouse") {
+    const d = await getJson<{ jobs: GhJob[] }>(f, `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(board)}/jobs`);
+    const jobs = d.jobs ?? [];
+    const swiss = jobs.filter((j) => isSwiss(j.location?.name)).length;
+    let company: string | undefined;
+    if (swiss) company = (await getJson<{ name?: string }>(f, `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(board)}`).catch(() => ({ name: undefined }))).name;
+    return { total: jobs.length, swiss, company };
+  }
+  if (kind === "lever") {
+    const jobs = await readLever(f, { kind, board, company: "" });
+    return { total: jobs.length, swiss: jobs.filter((j) => isSwiss(j.location)).length };
+  }
+  if (kind === "ashby") {
+    const d = await getJson<{ jobs: (AshbyJob & { address?: { postalAddress?: { addressCountry?: string } } })[] }>(f, `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(board)}`);
+    const jobs = (d.jobs ?? []).filter((j) => j.isListed !== false);
+    const swiss = jobs.filter((j) => isSwiss([j.location, ...(j.secondaryLocations ?? []).map((x) => x.location)].join(" · "), j.address?.postalAddress?.addressCountry)).length;
+    return { total: jobs.length, swiss };
+  }
+  if (kind === "smartrecruiters") {
+    const base = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(board)}/postings?limit=1`;
+    const all = await getJson<{ totalFound?: number; content?: SrPosting[] }>(f, base);
+    if (!all.totalFound) return { total: 0, swiss: 0 };
+    const ch = await getJson<{ totalFound?: number; content?: SrPosting[] }>(f, `${base}&country=ch`);
+    return { total: all.totalFound, swiss: ch.totalFound ?? 0, company: all.content?.[0]?.company?.name };
+  }
+  if (kind === "workable") {
+    const d = await workableList(f, board, false);
+    const jobs = d.jobs ?? [];
+    return { total: jobs.length, swiss: jobs.filter((j) => isSwiss([j.city, j.state].join(", "), j.country)).length, company: d.name };
+  }
+  if (kind === "personio") {
+    const pos = await personioFeed(f, board);
+    return { total: pos.length, swiss: pos.filter((p) => isSwiss(p.offices.join(" · "))).length };
+  }
+  if (kind === "recruitee") {
+    const d = await recruiteeOffers(f, board);
+    const offers = d.offers ?? [];
+    return { total: offers.length, swiss: offers.filter((o) => isSwiss(o.location || o.city, o.country_code)).length, company: offers[0]?.company_name };
+  }
+  throw new Error(`unknown board kind ${kind}`);
+}
+
 // ---------------------------------------------------------------- Adzuna (all companies)
 type AdzunaJob = { id: string | number; title: string; description?: string; redirect_url: string; created?: string; company?: { display_name?: string }; location?: { display_name?: string; area?: string[] } };
 export type AdzunaKeys = { id: string; key: string };
@@ -200,12 +373,16 @@ async function readAdzuna(f: Fetcher, s: JobSource, keywords: string[], keys?: A
   return [...seen.values()];
 }
 
-export async function readSource(f: Fetcher, s: JobSource, keywords: string[], opts: { adzuna?: AdzunaKeys } = {}): Promise<FoundAd[]> {
+export async function readSource(f: Fetcher, s: JobSource, keywords: string[], opts: { adzuna?: AdzunaKeys; country?: string } = {}): Promise<FoundAd[]> {
   if (s.kind === "adzuna") return readAdzuna(f, s, keywords, opts.adzuna);
   if (s.kind === "greenhouse") return readGreenhouse(f, s);
   if (s.kind === "lever") return readLever(f, s);
   if (s.kind === "ashby") return readAshby(f, s);
   if (s.kind === "workday") return readWorkday(f, s, keywords);
+  if (s.kind === "smartrecruiters") return readSmartRecruiters(f, s, opts.country);
+  if (s.kind === "workable") return readWorkable(f, s);
+  if (s.kind === "personio") return readPersonio(f, s);
+  if (s.kind === "recruitee") return readRecruitee(f, s);
   throw new Error(`unknown source ${(s as JobSource).kind}`);
 }
 
@@ -234,6 +411,19 @@ export function detectSource(raw: string, company = ""): JobSource | null {
   if (host === "jobs.ashbyhq.com" || host === "api.ashbyhq.com") {
     const board = host === "api.ashbyhq.com" ? parts[2] : parts[0];
     return board ? { kind: "ashby", board, company: name(board) } : null;
+  }
+  if (host === "jobs.smartrecruiters.com" || host === "careers.smartrecruiters.com" || host === "api.smartrecruiters.com") {
+    const board = host === "api.smartrecruiters.com" ? parts[2] : parts[0];
+    return board ? { kind: "smartrecruiters", board, company: name(board) } : null;
+  }
+  if (host === "apply.workable.com" || host === "www.workable.com") {
+    const board = host === "www.workable.com" ? (parts[0] === "api" ? parts[2] : undefined) : parts[0] !== "j" ? parts[0] : undefined;
+    return board ? { kind: "workable", board: board.toLowerCase(), company: name(board) } : null;
+  }
+  if (/^[a-z0-9-]+\.jobs\.personio\.(de|com)$/.test(host)) return { kind: "personio", board: host, company: name(host.split(".")[0]) };
+  if (/^[a-z0-9-]+\.recruitee\.com$/.test(host) && !/^(www|api|app|careers)\./.test(host)) {
+    const board = host.split(".")[0];
+    return { kind: "recruitee", board, company: name(board) };
   }
   if (host.endsWith("myworkdayjobs.com")) {
     // https://nvidia.wd5.myworkdayjobs.com/[en-US/]NVIDIAExternalCareerSite/job/…

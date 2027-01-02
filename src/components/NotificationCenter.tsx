@@ -15,7 +15,9 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
 
   const isActive = (t: Task) => t.status === "running" || t.status === "queued";
   const running = tasks.filter(isActive);
-  const unseen = tasks.filter((t) => (t.status === "done" || t.status === "error") && !t.seen).length;
+  // Finding companies runs as many small steps: they only show up here when one fails.
+  const quiet = (t: Task) => t.kind === "discover" && t.status !== "error";
+  const unseen = tasks.filter((t) => (t.status === "done" || t.status === "error") && !t.seen && !quiet(t)).length;
   const localRunning = tasks.filter((t) => !t.server && t.status === "running").length;
 
   // Update the running timers once a second.
@@ -27,7 +29,7 @@ export function NotificationCenter({ onOpenJob }: { onOpenJob: (id: string) => v
 
   // A pop-up for each task that just finished.
   useEffect(() => {
-    const ended = tasks.filter((t) => (t.status === "done" || t.status === "error") && (prev.current.get(t.id) === "running" || prev.current.get(t.id) === "queued"));
+    const ended = tasks.filter((t) => (t.status === "done" || t.status === "error") && (prev.current.get(t.id) === "running" || prev.current.get(t.id) === "queued") && !quiet(t));
     prev.current = new Map(tasks.map((t) => [t.id, t.status]));
     if (!ended.length) return;
     setToasts((ts) => [...ended, ...ts].slice(0, 3));

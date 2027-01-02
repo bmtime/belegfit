@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adForCheck, detectLanguage, jobKey, languageOk, passesFilters, pickForChecks, quickScore } from "@/lib/job-search";
-import { detectSource, htmlToText, readSource, workdayBase, workdayDetails, type Fetcher } from "@/lib/job-sources";
+import { adDetails, detectSource, htmlToText, readSource, workdayBase, workdayDetails, type Fetcher } from "@/lib/job-sources";
 
 const S = { keywords: ["product owner", "AI engineer"], exclude: ["intern"], places: ["Zurich", "Switzerland"], remote_ok: true, languages: ["en"] };
 
@@ -46,13 +46,16 @@ describe("htmlToText", () => {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("readers", () => {
-  it("Greenhouse", async () => {
+  it("Greenhouse lists without text, then reads one ad's text", async () => {
     const f: Fetcher = async (url) => {
-      expect(url).toBe("https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true");
-      return json({ jobs: [{ id: 7, title: "AI Engineer", absolute_url: "https://x/7", location: { name: "Zurich, Switzerland" }, content: "&lt;p&gt;Build LLM apps&lt;/p&gt;", first_published: "2027-01-01T00:00:00Z" }] });
+      if (url === "https://boards-api.greenhouse.io/v1/boards/acme/jobs") return json({ jobs: [{ id: 7, title: "AI Engineer", absolute_url: "https://x/7", location: { name: "Zurich, Switzerland" }, first_published: "2027-01-01T00:00:00Z" }] });
+      expect(url).toBe("https://boards-api.greenhouse.io/v1/boards/acme/jobs/7");
+      return json({ id: 7, content: "&lt;p&gt;Build LLM apps&lt;/p&gt;" });
     };
-    const [a] = await readSource(f, { kind: "greenhouse", board: "acme", company: "Acme" }, []);
-    expect(a).toMatchObject({ source: "greenhouse", source_id: "acme:7", title: "AI Engineer", location: "Zurich, Switzerland", text: "Build LLM apps", remote: false });
+    const src = { kind: "greenhouse" as const, board: "acme", company: "Acme" };
+    const [a] = await readSource(f, src, []);
+    expect(a).toMatchObject({ source: "greenhouse", source_id: "acme:7", title: "AI Engineer", location: "Zurich, Switzerland", text: "", remote: false });
+    expect((await adDetails(f, src, a)).text).toBe("Build LLM apps");
   });
 
   it("Lever falls back to the EU region", async () => {

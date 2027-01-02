@@ -7,6 +7,7 @@ import { POST as reassess } from "@/app/api/reassess/route";
 import { POST as tailor } from "@/app/api/tailor/route";
 import { POST as search } from "@/app/api/search/route";
 import { POST as adjust } from "@/app/api/adjust/route";
+import { POST as discover } from "@/app/api/discover/route";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { drain, type TaskKind } from "./queue";
 
@@ -19,6 +20,7 @@ const handlers: Record<TaskKind, (req: Request) => Promise<Response>> = {
   "compare-models": compareModels,
   search,
   adjust,
+  discover,
 };
 
 /** After the response: work through this person's queue, as them. */
