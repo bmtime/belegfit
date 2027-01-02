@@ -87,6 +87,7 @@ export async function maybeAutoSearch(): Promise<void> {
   const { data, error } = await supabase().from("saved_searches").select("*").order("created_at").limit(1).maybeSingle();
   if (error || !data) return;
   const s = data as Search;
+  await processInbound().catch(() => null);
   await maybeDiscover(s).catch(() => false);
   if (!s.sources?.length && s.use_directory === false) return;
   const last = s.last_run_at ? new Date(s.last_run_at).getTime() : 0;
@@ -94,6 +95,27 @@ export async function maybeAutoSearch(): Promise<void> {
   const { data: busy } = await supabase().from("tasks").select("id").eq("kind", "search").in("status", ["queued", "running"]).limit(1);
   if (busy?.length) return;
   await enqueue([{ kind: "search", label: "Job search", detail: "daily", payload: {} }]).catch(() => {});
+}
+
+let inboundBusy: Promise<{ added: number; emails: number } | null> | null = null;
+/** Alert emails the Gmail script sent in: their jobs go to the inbox (a few calls at most). */
+export function processInbound(): Promise<{ added: number; emails: number } | null> {
+  if (inboundBusy) return inboundBusy;
+  inboundBusy = (async () => {
+    const { count, error } = await supabase().from("inbound_emails").select("id", { count: "exact", head: true }).eq("status", "new");
+    if (error || !count) return null;
+    const total = { added: 0, emails: 0 };
+    for (let i = 0; i < 4; i++) {
+      const r = await callJson<{ added: number; emails: number; waiting: number }>("/api/inbound/process", {});
+      total.added += r.added;
+      total.emails += r.emails;
+      if (!r.waiting || !r.emails) break;
+    }
+    return total;
+  })().finally(() => {
+    inboundBusy = null;
+  });
+  return inboundBusy;
 }
 
 /** Finding companies: started once, continued when a chain stopped, redone each month. */
@@ -147,8 +169,17 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
     else setFound((f.data ?? []) as Found[]);
   }, []);
 
+  const [inboundNote, setInboundNote] = useState("");
   useEffect(() => {
     load();
+    processInbound()
+      .then((r) => {
+        if (r?.emails) {
+          setInboundNote(`Read ${r.emails} alert email${r.emails === 1 ? "" : "s"} from Gmail: ${r.added} new job${r.added === 1 ? "" : "s"}.`);
+          load();
+        }
+      })
+      .catch(() => {});
   }, [load]);
   useEffect(() => onTaskDone((t) => (t.kind === "search" || t.kind === "check" || t.kind === "discover" ? load() : undefined)), [load]);
   useEffect(() => {
@@ -256,7 +287,7 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
             </button>
             {search && (
               <button className="btn" aria-expanded={alertOpen} onClick={() => setAlertOpen((x) => !x)}>
-                Add from alert email
+                Alert emails
               </button>
             )}
             {search && (
@@ -274,6 +305,7 @@ export function InboxView({ jobs, onOpen, startWithSettings }: { jobs: Job[]; on
         }
       />
       {error && <div className="error">{error}</div>}
+      {inboundNote && <div className="panel-info small">{inboundNote}</div>}
 
       {settings && (
         <SearchSettings
@@ -689,6 +721,7 @@ function DiscoveryCard({ state, running, onStart }: { state: DiscoveryState | nu
 }
 
 function AlertImport({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const [mode, setMode] = useState<"gmail" | "paste">("gmail");
   const [text, setText] = useState("");
   const [html, setHtml] = useState("");
   const [busy, setBusy] = useState(false);
@@ -718,10 +751,20 @@ function AlertImport({ onDone, onClose }: { onDone: () => void; onClose: () => v
   }
 
   return (
-    <Section
-      title="Add jobs from an alert email"
-      sub="Open a LinkedIn, Indeed or jobs.ch job alert email in your mail app, select all of it, copy, and paste it here. The links come along with the paste."
-    >
+    <Section title="Jobs from your alert emails" sub="LinkedIn, Indeed and jobs.ch alerts already match your search there. Their jobs come into the inbox from here.">
+      <div className="seg-tabs" role="group" aria-label="How">
+        <button aria-pressed={mode === "gmail"} onClick={() => setMode("gmail")}>
+          From Gmail automatically
+        </button>
+        <button aria-pressed={mode === "paste"} onClick={() => setMode("paste")}>
+          Paste an email
+        </button>
+      </div>
+      {mode === "gmail" ? (
+        <GmailSetup onClose={onClose} />
+      ) : (
+      <>
+      <span className="hint">Open an alert email in your mail app, select all of it, copy, and paste it here. The links come along with the paste.</span>
       <textarea
         rows={7}
         value={text}
@@ -757,7 +800,140 @@ function AlertImport({ onDone, onClose }: { onDone: () => void; onClose: () => v
           Close
         </button>
       </div>
+      </>
+      )}
     </Section>
+  );
+}
+
+const GMAIL_QUERY = "{from:jobalerts-noreply@linkedin.com from:jobs-noreply@linkedin.com from:indeed.com from:jobs.ch} newer_than:14d -label:belegfit-sent";
+
+export function gmailScript(url: string, key: string): string {
+  return `// Belegfit: sends your job alert emails to your Job inbox. Runs every hour once you run setup().
+// Keep this key private: anyone with it can add emails to your inbox.
+const BELEGFIT_URL = "${url}/api/inbound";
+const KEY = "${key}";
+const QUERY = '${GMAIL_QUERY}';
+
+function sendAlerts() {
+  const label = GmailApp.getUserLabelByName("belegfit-sent") || GmailApp.createLabel("belegfit-sent");
+  for (const thread of GmailApp.search(QUERY, 0, 25)) {
+    let ok = true;
+    for (const m of thread.getMessages()) {
+      const res = UrlFetchApp.fetch(BELEGFIT_URL, {
+        method: "post",
+        contentType: "application/json",
+        muteHttpExceptions: true,
+        payload: JSON.stringify({ key: KEY, id: m.getId(), from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), html: m.getBody(), text: m.getPlainBody() }),
+      });
+      if (res.getResponseCode() >= 300) {
+        ok = false;
+        console.log(m.getSubject() + ": " + res.getResponseCode() + " " + res.getContentText());
+      }
+    }
+    if (ok) thread.addLabel(label);
+  }
+}
+
+function setup() {
+  for (const t of ScriptApp.getProjectTriggers()) ScriptApp.deleteTrigger(t);
+  ScriptApp.newTrigger("sendAlerts").timeBased().everyHours(1).create();
+  sendAlerts();
+}
+`;
+}
+
+function GmailSetup({ onClose }: { onClose: () => void }) {
+  const [status, setStatus] = useState<{ has: boolean; last: string | null; waiting: number; done: number; failed: number } | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const sb = supabase();
+    Promise.all([
+      sb.from("inbound_keys").select("last_used_at").maybeSingle(),
+      ...(["new", "done", "error"] as const).map((st) => sb.from("inbound_emails").select("id", { count: "exact", head: true }).eq("status", st)),
+    ]).then(([k, n, d, e]) => {
+      if (k.error) return setErr(isMissingSchema(k.error.message) ? "Needs database script 011 (supabase/migrations/011_inbound_alerts.sql)." : k.error.message);
+      setStatus({ has: !!k.data, last: (k.data?.last_used_at as string | null) ?? null, waiting: n.count ?? 0, done: d.count ?? 0, failed: e.count ?? 0 });
+    });
+  }, []);
+  async function makeKey() {
+    if (status?.has && !confirm("A new key stops the old one. You'll need to paste the new script in Google Apps Script. Go on?")) return;
+    setBusy(true);
+    setErr("");
+    try {
+      setKey((await callJson<{ key: string }>("/api/inbound/key", {})).key);
+      setStatus((s) => (s ? { ...s, has: true } : s));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const script = key ? gmailScript(typeof window === "undefined" ? "" : window.location.origin, key) : "";
+  return (
+    <>
+      <span className="hint">
+        A small script in your own Google account (Google Apps Script, free) sends new alert emails to Belegfit every hour and labels them <code>belegfit-sent</code>.
+        Belegfit reads their jobs the next time you open it. Nothing else in your Gmail is read.
+      </span>
+      {err && <div className="error small">{err}</div>}
+      {status && (
+        <div className="small">
+          {status.has ? (
+            <>
+              <b>Set up.</b> {status.last ? `Last email received ${ago(status.last)}.` : "No email received yet."} {status.done} read
+              {status.waiting ? `, ${status.waiting} waiting` : ""}
+              {status.failed ? `, ${status.failed} with no jobs found` : ""}.
+            </>
+          ) : (
+            <b>Not set up yet.</b>
+          )}
+        </div>
+      )}
+      {!key ? (
+        <div className="btns">
+          <button className="btn primary" disabled={busy || !status} onClick={makeKey}>
+            {status?.has ? "Make a new key and script" : "Set it up"}
+          </button>
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      ) : (
+        <>
+          <ol className="tight small">
+            <li>
+              Open{" "}
+              <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">
+                script.google.com → New project
+              </a>{" "}
+              (signed in with the Gmail account that gets your alerts).
+            </li>
+            <li>Replace the code there with the script below, and save.</li>
+            <li>
+              Choose <b>setup</b> in the function menu at the top, click <b>Run</b>, and allow access when Google asks (it shows &quot;Google hasn&apos;t verified this
+              app&quot;: that&apos;s your own script; click Advanced → Go to the project).
+            </li>
+            <li>Done: it runs every hour. Your alerts of the last two weeks go in on the first run.</li>
+          </ol>
+          <div className="row" style={{ gap: 8 }}>
+            <button
+              className="btn sm"
+              onClick={() => {
+                navigator.clipboard.writeText(script).then(() => setCopied(true));
+              }}
+            >
+              {copied ? "Copied" : "Copy the script"}
+            </button>
+            <span className="hint">The key is in the script and shown only now. Don&apos;t paste it into chats or files.</span>
+          </div>
+          <pre className="script-box">{script}</pre>
+        </>
+      )}
+    </>
   );
 }
 

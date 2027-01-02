@@ -4,7 +4,10 @@
  * Job inbox. Links are found in code; the model only reads which title, company and place go
  * with which link.
  */
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { looseJobKey } from "./duplicates";
+import { adUrlKey, passesFilters } from "./job-search";
 import { normalize } from "./grounding";
 import { detectSource, htmlToText } from "./job-sources";
 import { askJson, type Llm } from "./llm";
@@ -160,4 +163,60 @@ export function titleSimilarity(a: string, b: string): number {
   let both = 0;
   for (const w of x) if (y.has(w)) both++;
   return both / (x.size + y.size - both);
+}
+
+export type ImportResult = { added: number; inJobs: number; already: number; excluded: number; read: number };
+
+/** Reads an alert email's jobs into your Job inbox (as you: row-level security applies). */
+export async function importAlertEmail(db: SupabaseClient, userId: string, llm: Llm, input: { html?: string; text?: string }): Promise<ImportResult> {
+  const { data: search } = await db.from("saved_searches").select("id, exclude").order("created_at").limit(1).maybeSingle();
+  const { jobs, links } = await extractAlertJobs(llm, input);
+  if (!jobs.length) throw new Error(links ? "Found links but no job ads in that email." : "Found no job ads. Copy the whole email from your mail app (select all, copy) and paste it here.");
+  const [{ data: foundRows }, { data: jobRows }] = await Promise.all([db.from("found_jobs").select("source, source_id, company, title, url"), db.from("jobs").select("id, url, company, title")]);
+  const found = (foundRows ?? []) as { source: string; source_id: string; company: string | null; title: string; url: string | null }[];
+  const have = new Set(found.map((f) => `${f.source}|${f.source_id}`));
+  const haveKey = new Set(found.map((f) => looseJobKey(f.company, f.title)));
+  const haveUrl = new Set(found.filter((f) => f.url).map((f) => adUrlKey(f.url!)));
+  const js = (jobRows ?? []) as { id: string; url: string | null; company: string | null; title: string | null }[];
+  const jobByKey = new Map(js.map((j) => [looseJobKey(j.company, j.title), j.id]));
+  const jobByUrl = new Map(js.filter((j) => j.url).map((j) => [adUrlKey(j.url!), j.id]));
+  const exclude = ((search?.exclude as string[] | undefined) ?? []);
+
+  let already = 0;
+  let excluded = 0;
+  const rows = [];
+  for (const j of jobs) {
+    if (exclude.length && !passesFilters({ title: j.title, location: "", remote: true }, { keywords: [], exclude, places: [], remote_ok: true, languages: [] }).keep) {
+      excluded++;
+      continue;
+    }
+    const key = looseJobKey(j.company, j.title);
+    if (have.has(`${j.source}|${j.source_id}`) || (j.company && haveKey.has(key)) || (j.url && haveUrl.has(adUrlKey(j.url)))) {
+      already++;
+      continue;
+    }
+    const job_id = (j.url && jobByUrl.get(adUrlKey(j.url))) || (j.company ? jobByKey.get(key) : undefined) || null;
+    have.add(`${j.source}|${j.source_id}`);
+    haveKey.add(key);
+    rows.push({
+      user_id: userId,
+      search_id: search?.id ?? null,
+      source: j.source,
+      source_id: j.source_id.slice(0, 300),
+      company: j.company || null,
+      title: j.title,
+      location: j.location || null,
+      url: j.url,
+      ad: null,
+      score: null,
+      reasons: { matched: [], missing: [], partial: true, via: "alert" },
+      status: job_id ? "saved" : "new",
+      job_id,
+    });
+  }
+  if (rows.length) {
+    const ins = await db.from("found_jobs").upsert(rows, { onConflict: "user_id,source,source_id", ignoreDuplicates: true });
+    if (ins.error) throw new Error(ins.error.message);
+  }
+  return { added: rows.filter((r) => r.status === "new").length, inJobs: rows.filter((r) => r.status === "saved").length, already, excluded, read: jobs.length };
 }
